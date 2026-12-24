@@ -60,3 +60,8 @@ yarn-error.log*
 # Vim swap files
 *.swp
 ._*
+
+# database dumps (never commit data)
+*.dump
+supabase_dump_*.sql
+*_dump_*.sql
