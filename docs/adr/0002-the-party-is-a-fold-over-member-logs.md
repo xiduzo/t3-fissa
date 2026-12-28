@@ -29,9 +29,9 @@ is no database to coordinate through now.
   its own log. The player is a lease with a term number, so another member can take
   over when the player leaves. The principle from ADR-0001 survives: earning is
   eventual, spending is checked.
-- **The roster is an input.** Who is in the party, and who is a host, comes from the
-  party's access-control group and is handed to the fold. The fold does not work out
-  what a removal means when two devices disagree about order.
+- **Who the host is comes from the logs too.** See
+  [ADR-0004](0004-the-host-is-a-chain-of-hand-overs.md), which replaces the earlier plan
+  to hand the fold a roster from an access-control group.
 - **Bytes are the trust boundary.** p2panda checks a signature when it decodes a header
   from bytes and trusts the value afterwards. Everything from the network or disk
   enters through `wire::read`, which takes bytes.

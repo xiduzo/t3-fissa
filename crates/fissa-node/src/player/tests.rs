@@ -6,7 +6,6 @@ use reqwest::StatusCode;
 use super::*;
 use crate::node::tests::{add, device, eventually};
 use crate::node::Node;
-use fissa_core::Roster;
 
 /// A speaker that plays nothing and remembers what it was asked to play.
 #[derive(Default)]
@@ -46,13 +45,21 @@ impl Speaker for Stand {
             Ok(())
         })
     }
+
+    fn pause(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send {
+        self.played
+            .lock()
+            .expect("no test panicked")
+            .push("(pause)".to_owned());
+        std::future::ready(Ok(()))
+    }
 }
 
 /// A party of one on this machine, with these tracks queued in order.
 async fn party_of_one(topic: u8, tracks: &[&str]) -> (Node, Arc<Fissa>) {
     let (node, _) = device().await;
     let fissa = node
-        .join(Topic::from([topic; 32]), Roster::new(node.id()))
+        .join(Topic::from([topic; 32]), node.id())
         .await
         .expect("the host joins");
     for id in tracks {

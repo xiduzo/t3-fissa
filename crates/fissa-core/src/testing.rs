@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 
-use crate::op::{Action, Op, TrackId, TrackInfo, Vote};
+use crate::op::{Action, HostAction, Op, TrackId, TrackInfo, Vote};
 
 /// One clock for every test member, so a later operation has a later time.
 static CLOCK: AtomicU64 = AtomicU64::new(1);
@@ -77,8 +77,32 @@ impl Member {
         })
     }
 
+    /// Does something as the host of a term.
+    pub(crate) fn host(&self, term: u64, does: HostAction) -> Op {
+        self.op(Action::Host { term, does })
+    }
+
+    /// Skips a play as the member who started the party.
     pub(crate) fn skip(&self, play: &Op) -> Op {
-        self.op(Action::Skip { play: play.id })
+        self.host(0, HostAction::Skip { play: play.id })
+    }
+
+    pub(crate) fn hello(&self, name: &str) -> Op {
+        self.op(Action::Hello {
+            name: name.to_owned(),
+            image: None,
+        })
+    }
+
+    pub(crate) fn leave(&self, keep_tracks: bool) -> Op {
+        self.op(Action::Leave { keep_tracks })
+    }
+
+    pub(crate) fn dropped(&self, id: &str, term: u64) -> Op {
+        self.op(Action::TrackDropped {
+            track: track(id),
+            term,
+        })
     }
 
     pub(crate) fn take_back(&self, add: &Op) -> Op {
@@ -109,5 +133,6 @@ pub(crate) fn info(id: &str) -> TrackInfo {
         artists: vec!["Someone".to_owned()],
         image: None,
         duration_ms: 180_000,
+        explicit: false,
     }
 }

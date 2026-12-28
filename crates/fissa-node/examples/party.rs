@@ -2,18 +2,20 @@
 //! against, with no phone and no Spotify.
 //!
 //! ```sh
-//! cargo run --example party -- host
+//! cargo run --example party -- host "Mila's kitchen"
 //! cargo run --example party -- join fissa1-…
 //! ```
 //!
-//! Then type commands: `add <id> <name>`, `up <id>`, `down <id>`, `clear
-//! <id>`, `skip`, `quit`. The party is printed whenever it changes.
+//! Then type commands: `name <name>`, `add <id> <name>`, `up <id>`, `down
+//! <id>`, `clear <id>`, `take <id>`, `skip`, `host <number>` (hand over to a
+//! member, by their number in the list), `remove <number>`, `end`, `quit`.
+//! The party is printed whenever it changes.
 
 use std::io::BufRead;
 use std::sync::Arc;
 use std::time::Duration;
 
-use fissa_core::{TrackId, Vote};
+use fissa_core::{Ending, TrackId, Vote};
 use fissa_node::app::{App, AppError, Settings};
 use fissa_node::spotify::Track;
 
@@ -21,10 +23,10 @@ fn main() -> Result<(), AppError> {
     let mut args = std::env::args().skip(1);
     let app = Arc::new(App::start(Settings::for_the_app(None))?);
     match (args.next().as_deref(), args.next()) {
-        (Some("host"), None) => println!("invite: {}", app.host()?),
+        (Some("host"), name) => println!("invite: {}", app.host(name.as_deref())?),
         (Some("join"), Some(invite)) => app.join(&invite.parse()?)?,
         _ => {
-            eprintln!("usage: party host | party join <invite>");
+            eprintln!("usage: party host [name] | party join <invite>");
             return Ok(());
         }
     }
@@ -54,15 +56,32 @@ fn main() -> Result<(), AppError> {
                     artists: vec!["Command Line".to_owned()],
                     duration_ms: 180_000,
                     images: Vec::new(),
+                    explicit: false,
                 })
             }
+            (Some("name"), Some(first)) => {
+                let name = std::iter::once(first)
+                    .chain(words)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                app.set_profile(&name, None)
+            }
+            (Some("take"), Some(id)) => app.take_back(id),
+            (Some("host"), Some(number)) => {
+                numbered(&app, number).and_then(|id| app.hand_over(&id))
+            }
+            (Some("remove"), Some(number)) => numbered(&app, number).and_then(|id| app.remove(&id)),
+            (Some("end"), None) => app.end(Some(Ending::Now)),
             (Some("up"), Some(id)) => app.vote(id, Vote::Up),
             (Some("down"), Some(id)) => app.vote(id, Vote::Down),
             (Some("clear"), Some(id)) => app.vote(id, Vote::Cleared),
             (Some("skip"), None) => app.skip(),
             (Some("quit"), None) => break,
             _ => {
-                eprintln!("add <id> <name> | up <id> | down <id> | clear <id> | skip | quit");
+                eprintln!(
+                    "name <name> | add <id> <name> | up <id> | down <id> | clear <id> | take <id> \
+                     | skip | host <number> | remove <number> | end | quit"
+                );
                 Ok(())
             }
         };
@@ -73,16 +92,50 @@ fn main() -> Result<(), AppError> {
     Ok(())
 }
 
+/// The id of a member, by their number in the list that is printed.
+fn numbered(app: &App, number: &str) -> Result<String, AppError> {
+    number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| app.view().members.get(number.checked_sub(1)?).cloned())
+        .map(|person| person.id)
+        .ok_or(AppError::NotAMember)
+}
+
 fn show(app: &App) {
     let view = app.view();
-    println!("-- version {}, {} points", view.version, view.points);
+    println!(
+        "-- {} · version {}, {} points{}",
+        if view.name.is_empty() {
+            "a fissa"
+        } else {
+            &view.name
+        },
+        view.version,
+        view.points,
+        if view.over { " · over" } else { "" }
+    );
+    for (number, person) in view.members.iter().enumerate() {
+        println!(
+            "   {}. {}{}{}{}",
+            number + 1,
+            if person.name.is_empty() {
+                "someone"
+            } else {
+                &person.name
+            },
+            if person.is_host { " (host)" } else { "" },
+            if person.is_me { " (me)" } else { "" },
+            if person.here { "" } else { " (went home)" }
+        );
+    }
     if let Some(playing) = &view.now_playing {
         println!("   playing: {}", playing.track.name);
     }
     for waiting in &view.queue {
         println!(
-            "   {:>3}  {}  ({})",
-            waiting.score, waiting.track.name, waiting.track.id
+            "   {:>3}  {}  ({}) by {}",
+            waiting.score, waiting.track.name, waiting.track.id, waiting.added_by_name
         );
     }
 }

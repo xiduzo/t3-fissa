@@ -1,4 +1,5 @@
 use super::*;
+use crate::op::{Ending, HostAction, Rules};
 use crate::testing::{track, Member};
 
 fn order(party: &Party) -> Vec<&str> {
@@ -32,7 +33,7 @@ fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {
 fn an_empty_party_has_no_player_and_nothing_queued() {
     let host = Member::new();
 
-    let party = Party::fold(&Roster::new(host.key), &[]);
+    let party = Party::fold(&host.key, &[]);
 
     assert_eq!(party.player, None);
     assert_eq!(party.now_playing(), None);
@@ -45,7 +46,7 @@ fn the_highest_score_plays_next() {
     let (ann, bo) = (Member::new(), Member::new());
     let ops = [ann.add("first"), ann.add("second"), bo.up("second")];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(order(&party), ["second", "first"]);
     assert_eq!(party.queue[0].score, 1);
@@ -58,7 +59,7 @@ fn equal_scores_play_longest_waiting_first() {
     let earlier = ann.add("earlier");
     let later = bo.add("later");
 
-    let party = Party::fold(&Roster::new(ann.key), &[later, earlier]);
+    let party = Party::fold(&ann.key, &[later, earlier]);
 
     assert_eq!(order(&party), ["earlier", "later"]);
 }
@@ -73,7 +74,7 @@ fn a_member_has_one_vote_per_track_and_the_latest_counts() {
         bo.vote("song", 0, Vote::Down),
     ];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(party.queue[0].score, -1);
 }
@@ -87,7 +88,7 @@ fn a_cleared_vote_counts_for_nothing() {
         bo.vote("song", 0, Vote::Cleared),
     ];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(party.queue[0].score, 0);
     assert_eq!(party.balance(&ann.key), STARTING_BALANCE);
@@ -96,7 +97,7 @@ fn a_cleared_vote_counts_for_nothing() {
 #[test]
 fn an_operation_seen_twice_changes_nothing() {
     let (ann, bo) = (Member::new(), Member::new());
-    let roster = Roster::new(ann.key);
+    let roster = ann.key;
     let ops = [ann.add("song"), bo.up("song")];
     let doubled: Vec<Op> = ops.iter().chain(&ops).cloned().collect();
 
@@ -112,18 +113,27 @@ fn a_removed_member_is_not_heard() {
         troll.vote("song", 0, Vote::Down),
     ];
 
-    let party = Party::fold(&Roster::new(ann.key).without(troll.key), &ops);
+    let heard = Party::fold(&ann.key, &ops);
+    assert_eq!(order(&heard), ["noise", "song"]);
+
+    let mut ops = ops.to_vec();
+    ops.push(ann.host(0, HostAction::Remove { member: troll.key }));
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(order(&party), ["song"]);
     assert_eq!(party.queue[0].score, 0);
 }
 
 #[test]
-fn the_owner_cannot_be_removed() {
-    let owner = Member::new();
-    let roster = Roster::new(owner.key).without(owner.key);
+fn the_host_cannot_be_removed() {
+    let (owner, guest) = (Member::new(), Member::new());
+    let ops = [
+        owner.add("song"),
+        owner.host(0, HostAction::Remove { member: owner.key }),
+        guest.host(0, HostAction::Remove { member: owner.key }),
+    ];
 
-    let party = Party::fold(&roster, &[owner.add("song")]);
+    let party = Party::fold(&owner.key, &ops);
 
     assert_eq!(order(&party), ["song"]);
 }
@@ -133,7 +143,7 @@ fn the_highest_term_names_the_player() {
     let (ann, bo) = (Member::new(), Member::new());
     let ops = [bo.claim(2), ann.claim(1)];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     let player = party.player.expect("someone claimed");
     assert_eq!((player.member, player.term), (bo.key, 2));
@@ -142,7 +152,7 @@ fn the_highest_term_names_the_player() {
 #[test]
 fn two_claims_for_one_term_have_the_same_winner_everywhere() {
     let (ann, bo) = (Member::new(), Member::new());
-    let roster = Roster::new(ann.key);
+    let roster = ann.key;
     let (mine, theirs) = (ann.claim(1), bo.claim(1));
     let winner = if mine.id < theirs.id { ann.key } else { bo.key };
 
@@ -156,7 +166,7 @@ fn two_claims_for_one_term_have_the_same_winner_everywhere() {
 #[test]
 fn only_the_holder_of_a_term_says_what_played() {
     let (ann, bo) = (Member::new(), Member::new());
-    let roster = Roster::new(ann.key);
+    let roster = ann.key;
     let ops = [ann.add("song"), ann.claim(1), bo.started("song", 1)];
 
     let party = Party::fold(&roster, &ops);
@@ -173,7 +183,7 @@ fn only_the_holder_of_a_term_says_what_played() {
 #[test]
 fn a_played_track_leaves_the_queue_until_someone_wants_it_again() {
     let (ann, bo, cy) = (Member::new(), Member::new(), Member::new());
-    let roster = Roster::new(ann.key);
+    let roster = ann.key;
     let mut ops = vec![
         ann.add("song"),
         ann.add("other"),
@@ -217,33 +227,29 @@ fn a_played_track_can_be_added_again() {
         bo.add_for("song", 1),
     ];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(order(&party), ["song"]);
-    assert_eq!(
-        party.queue[0].added_by, ann.key,
-        "still the first adder's track"
-    );
+    assert_eq!(party.queue[0].added_by, bo.key, "this round it is theirs");
 }
 
 #[test]
-fn a_track_is_taken_back_by_its_adder_or_a_host_but_not_by_a_guest() {
+fn a_track_is_taken_back_by_its_adder_or_the_host_but_not_by_a_guest() {
     let (host, ann, bo) = (Member::new(), Member::new(), Member::new());
-    let roster = Roster::new(host.key);
+    let roster = host.key;
     let added = ann.add("song");
 
     let by_guest = Party::fold(&roster, &[added.clone(), bo.take_back(&added)]);
     let by_adder = Party::fold(&roster, &[added.clone(), ann.take_back(&added)]);
-    let by_host = Party::fold(&roster, &[added.clone(), host.take_back(&added)]);
-    let by_co_host = Party::fold(
-        &roster.clone().with_co_host(bo.key),
-        &[added.clone(), bo.take_back(&added)],
-    );
+    let as_host = host.host(0, HostAction::RemoveTrack { add: added.id });
+    let by_host = Party::fold(&roster, &[added.clone(), as_host]);
+    let as_if_host = bo.host(0, HostAction::RemoveTrack { add: added.id });
+    let by_pretender = Party::fold(&roster, &[added.clone(), as_if_host]);
 
     assert_eq!(order(&by_guest), ["song"]);
     assert_eq!(order(&by_adder), Vec::<&str>::new());
     assert_eq!(order(&by_host), Vec::<&str>::new());
-    assert_eq!(order(&by_co_host), Vec::<&str>::new());
+    assert_eq!(order(&by_pretender), ["song"]);
 }
 
 #[test]
@@ -251,7 +257,7 @@ fn a_track_owner_earns_the_votes_others_cast_on_it() {
     let (ann, bo) = (Member::new(), Member::new());
     let ops = [ann.add("song"), bo.up("song"), ann.up("song")];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(party.queue[0].score, 2, "both votes move the track");
     assert_eq!(party.balance(&ann.key), 51, "only bo's vote pays");
@@ -261,7 +267,7 @@ fn a_track_owner_earns_the_votes_others_cast_on_it() {
 #[test]
 fn a_play_pays_the_score_again_and_a_skip_costs_five() {
     let (host, ann, bo, cy) = (Member::new(), Member::new(), Member::new(), Member::new());
-    let roster = Roster::new(host.key);
+    let roster = host.key;
     let mut ops = vec![ann.add("song"), bo.up("song"), cy.up("song")];
 
     assert_eq!(Party::fold(&roster, &ops).balance(&ann.key), 52);
@@ -287,7 +293,7 @@ fn a_play_pays_the_score_again_and_a_skip_costs_five() {
 #[test]
 fn a_spend_costs_points_only_once_the_player_accepts_it() {
     let (host, bo) = (Member::new(), Member::new());
-    let roster = Roster::new(host.key);
+    let roster = host.key;
     let spend = bo.spend(30);
     let mut ops = vec![host.claim(1), spend.clone()];
 
@@ -317,7 +323,7 @@ fn a_refused_spend_costs_nothing() {
     let spend = bo.spend(80);
     let ops = [host.claim(1), spend.clone(), host.settle(&spend, 1, false)];
 
-    let party = Party::fold(&Roster::new(host.key), &ops);
+    let party = Party::fold(&host.key, &ops);
 
     assert_eq!(party.balance(&bo.key), 50);
 }
@@ -325,7 +331,7 @@ fn a_refused_spend_costs_nothing() {
 #[test]
 fn every_arrival_order_gives_the_same_party() {
     let (host, ann, bo) = (Member::new(), Member::new(), Member::new());
-    let roster = Roster::new(host.key);
+    let roster = host.key;
     let added = ann.add("a");
     let ops = [
         added.clone(),
@@ -352,7 +358,7 @@ fn a_track_is_shown_as_its_owner_added_it() {
     let (ann, bo) = (Member::new(), Member::new());
     let ops = [ann.add("song"), bo.vote("ghost", 0, Vote::Up)];
 
-    let party = Party::fold(&Roster::new(ann.key), &ops);
+    let party = Party::fold(&ann.key, &ops);
 
     assert_eq!(
         party.info(&track("song")).map(|info| info.name.as_str()),
@@ -365,7 +371,7 @@ fn a_track_is_shown_as_its_owner_added_it() {
 fn a_member_sees_their_own_vote_for_the_current_round_only() {
     let (ann, bo) = (Member::new(), Member::new());
     let mut ops = vec![ann.add("song"), ann.add("other"), bo.up("song")];
-    let roster = Roster::new(ann.key);
+    let roster = ann.key;
 
     let party = Party::fold(&roster, &ops);
 
@@ -376,4 +382,381 @@ fn a_member_sees_their_own_vote_for_the_current_round_only() {
     let party = Party::fold(&roster, &ops);
 
     assert_eq!(party.vote(&bo.key, &track("song")), None, "a new round");
+}
+
+const MINUTE: u64 = 60_000_000;
+
+fn hand_over(to: &Member) -> HostAction {
+    HostAction::HandOver { to: to.key }
+}
+
+fn named(name: &str) -> HostAction {
+    HostAction::SetRules(Rules {
+        name: name.to_owned(),
+        ..Rules::default()
+    })
+}
+
+#[test]
+fn the_member_who_started_the_party_is_its_first_host() {
+    let owner = Member::new();
+
+    let party = Party::fold(&owner.key, &[]);
+
+    assert_eq!(party.host.member, owner.key);
+    assert_eq!(party.host.term, 0);
+    assert_eq!(party.rules, Rules::default());
+}
+
+#[test]
+fn a_host_hands_over_and_then_has_no_say() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [
+        mila.host(0, named("Mila's kitchen")),
+        mila.host(0, hand_over(&noor)),
+        mila.host(0, named("Still mine")),
+        mila.host(1, named("Taken back")),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.host.member, noor.key);
+    assert_eq!(party.host.term, 1);
+    assert_eq!(party.host.made_by.map(|(by, _)| by), Some(mila.key));
+    assert_eq!(party.rules.name, "Mila's kitchen");
+}
+
+#[test]
+fn only_the_first_hand_over_of_a_term_counts() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let ops = [
+        mila.host(0, hand_over(&noor)),
+        mila.host(0, hand_over(&ayo)),
+    ];
+
+    for ops in permutations(&ops) {
+        assert_eq!(Party::fold(&mila.key, &ops).host.member, noor.key);
+    }
+}
+
+#[test]
+fn a_guest_cannot_act_as_host_or_take_the_party() {
+    let (mila, noor, troll) = (Member::new(), Member::new(), Member::new());
+    let ops = [
+        mila.add("song"),
+        troll.host(0, hand_over(&troll)),
+        troll.host(1, named("Mine now")),
+        troll.host(0, HostAction::Remove { member: noor.key }),
+        noor.add("other"),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.host.member, mila.key);
+    assert_eq!(party.rules.name, "");
+    assert_eq!(order(&party), ["song", "other"]);
+}
+
+#[test]
+fn the_new_host_sets_the_rules_and_the_latest_ones_count() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [
+        mila.host(0, named("Kitchen")),
+        mila.host(0, hand_over(&noor)),
+        noor.host(1, named("Living room")),
+        noor.host(1, named("Balcony")),
+    ];
+
+    for ops in permutations(&ops) {
+        assert_eq!(Party::fold(&mila.key, &ops).rules.name, "Balcony");
+    }
+}
+
+#[test]
+fn a_removed_host_still_handed_the_party_over() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [
+        mila.add("hers"),
+        mila.host(0, hand_over(&noor)),
+        noor.host(1, HostAction::Remove { member: mila.key }),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.host.member, noor.key);
+    assert_eq!(order(&party), Vec::<&str>::new());
+}
+
+#[test]
+fn members_are_here_from_their_hello_until_they_leave() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [
+        mila.hello("Mila"),
+        noor.hello("Noor"),
+        noor.hello("Noor B"),
+        noor.leave(true),
+    ];
+
+    for ops in permutations(&ops) {
+        let party = Party::fold(&mila.key, &ops);
+        let shown: Vec<(&str, bool)> = party
+            .members
+            .iter()
+            .map(|member| (member.name.as_str(), member.here))
+            .collect();
+        assert_eq!(shown, [("Mila", true), ("Noor B", false)]);
+    }
+}
+
+#[test]
+fn a_member_who_comes_back_is_here_again() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [noor.hello("Noor"), noor.leave(true), noor.hello("Noor")];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert!(party.member(&noor.key).is_some_and(|member| member.here));
+}
+
+#[test]
+fn going_home_takes_your_tracks_along_only_if_you_say_so() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let ops = [
+        noor.add("stays"),
+        noor.leave(true),
+        ayo.add("goes"),
+        ayo.leave(false),
+        ayo.hello("Ayo"),
+        ayo.add("new"),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(order(&party), ["stays", "new"]);
+}
+
+#[test]
+fn a_long_name_is_cut() {
+    let mila = Member::new();
+    let long = "x".repeat(200);
+
+    let party = Party::fold(&mila.key, &[mila.hello(&long), mila.host(0, named(&long))]);
+
+    assert_eq!(party.members[0].name.len(), NAME_LENGTH);
+    assert_eq!(party.rules.name.len(), NAME_LENGTH);
+}
+
+#[test]
+fn a_dropped_track_leaves_the_queue_and_starts_again_for_whoever_adds_it() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let mut ops = vec![
+        mila.claim(1),
+        noor.add("song"),
+        ayo.vote("song", 0, Vote::Down),
+        mila.dropped("song", 1),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+    assert_eq!(order(&party), Vec::<&str>::new());
+    assert_eq!(party.dropped.len(), 1);
+    assert_eq!(party.dropped[0].added_by, Some(noor.key));
+    assert_eq!(party.round(&track("song")), 1);
+
+    ops.push(ayo.add_for("song", 1));
+    let party = Party::fold(&mila.key, &ops);
+    assert_eq!(order(&party), ["song"]);
+    assert_eq!(party.queue[0].added_by, ayo.key, "it is theirs this round");
+    assert_eq!(party.queue[0].score, 0);
+}
+
+#[test]
+fn only_the_player_drops_a_track() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [mila.claim(1), noor.add("song"), noor.dropped("song", 1)];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(order(&party), ["song"]);
+}
+
+#[test]
+fn a_member_uses_a_spot_for_an_hour_with_each_add() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let add = |id: &str, minute: u64| {
+        noor.op_at(
+            minute * MINUTE,
+            Action::AddTrack {
+                track: track(id),
+                round: 0,
+                info: crate::testing::info(id),
+            },
+        )
+    };
+    let rules = HostAction::SetRules(Rules {
+        spots_per_hour: 2,
+        ..Rules::default()
+    });
+    let ops = [
+        mila.host(0, rules),
+        add("a", 10),
+        add("b", 30),
+        add("c", 50),
+    ];
+    let party = Party::fold(&mila.key, &ops);
+
+    let at_55 = party.spots(&noor.key, 55 * MINUTE);
+    assert_eq!((at_55.used, at_55.limit), (3, 2));
+    assert_eq!(at_55.frees_at, Some(90 * MINUTE), "when b is an hour old");
+
+    let at_95 = party.spots(&noor.key, 95 * MINUTE);
+    assert_eq!((at_95.used, at_95.frees_at), (1, None));
+    assert_eq!(party.spots(&mila.key, 55 * MINUTE).used, 0);
+}
+
+#[test]
+fn a_dropped_track_gives_its_spot_back() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [mila.claim(1), noor.add("song"), noor.add("other")];
+    assert_eq!(Party::fold(&mila.key, &ops).spots(&noor.key, 1_000).used, 2);
+
+    let mut ops = ops.to_vec();
+    ops.push(mila.dropped("song", 1));
+
+    assert_eq!(Party::fold(&mila.key, &ops).spots(&noor.key, 1_000).used, 1);
+}
+
+#[test]
+fn a_play_remembers_whose_track_it_was_and_its_score() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let ops = [
+        mila.claim(1),
+        noor.add("song"),
+        ayo.up("song"),
+        noor.up("song"),
+        mila.started("song", 1),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.plays[0].added_by, Some(noor.key));
+    assert_eq!(party.plays[0].score, 2);
+    assert_eq!(party.votes_cast, 2);
+}
+
+#[test]
+fn ending_now_is_over_at_once() {
+    let mila = Member::new();
+    let end = HostAction::End {
+        how: Some(Ending::Now),
+    };
+    let ops = [mila.add("song"), mila.host(0, end)];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert!(party.over(0));
+    assert!(!party.may_start(0));
+}
+
+#[test]
+fn an_ending_can_be_called_off() {
+    let mila = Member::new();
+    let ops = [
+        mila.host(
+            0,
+            HostAction::End {
+                how: Some(Ending::Now),
+            },
+        ),
+        mila.host(0, HostAction::End { how: None }),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.ending, None);
+    assert!(!party.over(0));
+}
+
+#[test]
+fn a_wind_down_plays_the_queue_until_its_time_is_up() {
+    let mila = Member::new();
+    let end = HostAction::End {
+        how: Some(Ending::WindDown { until: 30 * MINUTE }),
+    };
+    let ops = [mila.add("song"), mila.host(0, end)];
+    let party = Party::fold(&mila.key, &ops);
+
+    assert!(party.may_start(29 * MINUTE));
+    assert!(!party.over(29 * MINUTE));
+    assert!(!party.may_start(30 * MINUTE));
+    assert!(party.over(30 * MINUTE));
+
+    let empty = Party::fold(&mila.key, &ops[1..]);
+    assert!(empty.over(MINUTE), "nothing left to play");
+}
+
+#[test]
+fn the_last_track_is_the_next_one_to_start() {
+    let mila = Member::new();
+    let end = |at: u64| {
+        mila.op_at(
+            at,
+            Action::Host {
+                term: 0,
+                does: HostAction::End {
+                    how: Some(Ending::LastTrack),
+                },
+            },
+        )
+    };
+    let started = |id: &str, at: u64| {
+        mila.op_at(
+            at,
+            Action::TrackStarted {
+                track: track(id),
+                term: 1,
+                duration_ms: 180_000,
+            },
+        )
+    };
+    let mut ops = vec![
+        mila.claim(1),
+        mila.add("one"),
+        mila.add("two"),
+        mila.add("three"),
+        started("one", MINUTE),
+        end(2 * MINUTE),
+    ];
+
+    let party = Party::fold(&mila.key, &ops);
+    assert!(party.may_start(5 * MINUTE));
+    assert!(!party.over(5 * MINUTE));
+
+    ops.push(started("two", 5 * MINUTE));
+    let party = Party::fold(&mila.key, &ops);
+    assert!(!party.may_start(6 * MINUTE));
+    assert!(!party.over(6 * MINUTE), "the last track is still playing");
+    assert!(party.over(9 * MINUTE));
+}
+
+#[test]
+fn every_arrival_order_gives_the_same_party_with_hosts_and_people() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let added = ayo.add("a");
+    let ops = [
+        added.clone(),
+        mila.host(0, hand_over(&noor)),
+        noor.host(1, named("Balcony")),
+        noor.host(1, HostAction::RemoveTrack { add: added.id }),
+        mila.claim(1),
+        ayo.add("b"),
+        mila.dropped("b", 1),
+        ayo.hello("Ayo"),
+    ];
+    let expected = Party::fold(&mila.key, &ops);
+    assert_eq!(expected.host.member, noor.key);
+    assert_eq!(expected.queue, []);
+
+    for shuffled in permutations(&ops) {
+        assert_eq!(Party::fold(&mila.key, &shuffled), expected);
+    }
 }

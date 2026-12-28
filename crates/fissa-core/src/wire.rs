@@ -227,6 +227,7 @@ mod tests {
                 artists: vec![],
                 image: None,
                 duration_ms: 1,
+                explicit: false,
             },
         };
 

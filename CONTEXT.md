@@ -27,9 +27,30 @@ The state every member sees: queue, plays, player, points. A **fold** over all
 operations a device has seen. Same operations in, same party out, on every device.
 _Avoid_: "The server state", snapshot.
 
-**Roster**:
-Who is in the Fissa and with which **role**: owner, co-host or guest. Owner and
-co-hosts are **hosts**. An input to the fold, taken from the access-control group.
+**Host**:
+The one member who runs the Fissa: only they skip, take out other members' tracks,
+remove members, set the rules and end the party. The member who started the Fissa is
+its first host. A host **hands over** by naming the next one. Held in **terms**: term
+0 is the starter's, each hand-over starts the next (see
+[ADR-0004](docs/adr/0004-the-host-is-a-chain-of-hand-overs.md)).
+_Avoid_: Owner, admin, co-host (there is one host at a time).
+
+**Guest**:
+A member who is not the host.
+
+**Hello**:
+A member saying they are here, and how to show them (name, picture). A member is
+**here** from their hello until they **leave**. Leaving can take their tracks along.
+
+**Rules**:
+What the host decides for everyone: the Fissa's name, how many **spots** a member has
+per hour, the score at which a waiting track is dropped, whether there are duels, and
+whether explicit tracks are allowed.
+
+**Ending**:
+The host's word that the party is closing: after one **last track**, as a **wind-down**
+(no new tracks, the queue plays out until a time), or **now**. An ending can be called
+off.
 
 **Invite**:
 What a guest needs to join: which Fissa, and who owns it. A short text, shown as a
@@ -49,14 +70,23 @@ Everything a screen shows, for this member: the party plus what is theirs in it
 ### Tracks
 
 **Track**:
-A queued song, named by its Spotify track id. It belongs to whoever added it first,
-and it is shown as that member added it (name, artists, cover), so a device with no
-Spotify sign-in can show the queue.
-_Avoid_: Song, queue item.
+A queued song, named by its Spotify track id. In a round it belongs to whoever added
+it first for that round, and it is shown as that member added it (name, artists,
+cover), so a device with no Spotify sign-in can show the queue.
+_Avoid_: Queue item. "Song" is what the screens say; the code says track.
+
+**Spot**:
+One add within the last hour. The rules say how many a member has. A track the party
+voted out gives its spot back. The host is not held to the limit.
+
+**Drop**:
+The player taking a waiting track out because its score fell to the rules' limit. It
+ends the track's round, like a play does.
 
 **Round**:
-One stretch of a track's life in the queue. Round 0 runs until the track first plays;
-each play starts the next. Adds and votes name the round they are for.
+One stretch of a track's life in the queue. Round 0 runs until the track first plays
+or is dropped; each play or drop starts the next. Adds and votes name the round they
+are for.
 
 **Vote**:
 A member's up (+1) or down (−1) on a track in a round. One per member, track and
@@ -84,7 +114,7 @@ A track the player started. Only the holder of a term can record one, and the pl
 are the only record of what played.
 
 **Skip**:
-A host cutting a play short.
+The host cutting a play short.
 
 **Speaker**:
 Where the player's music comes out: a Spotify device of the member who is the player.
@@ -93,7 +123,7 @@ Where the player's music comes out: a Spotify device of the member who is the pl
 
 **Points**:
 A per-Fissa currency. Everyone starts with 50. A track's owner earns each vote others
-cast on it, earns its score again when it plays, and loses 5 when a host skips it. A
+cast on it, earns its score again when it plays, and loses 5 when the host skips it. A
 member's vote on their own track earns them nothing.
 _Avoid_: Score (that belongs to a track), coins, credits.
 
@@ -105,4 +135,11 @@ first answer stands. Earning is eventual, spending is checked.
 
 - **What a spend buys** is undecided. The mechanism exists; no product use does yet.
 - **A removed member** loses everything they wrote, including tracks others voted on.
-  Whether their tracks should stay is open until removal is built on the group.
+  The design says so ("their songs leave the queue"). Whether they can come back is
+  undecided: today they cannot.
+- **A host who vanishes** leaves the party without a host. Nobody can take the role
+  over yet.
+- **Spots are counted on each member's own clock**, and the app refuses an add over
+  the limit; the fold does not. A changed app could add more.
+- **"Room"** is what the screens call a Fissa ("Room rules", "fits the room"). The
+  code and these docs say Fissa.

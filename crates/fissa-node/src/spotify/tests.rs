@@ -91,6 +91,7 @@ async fn search_asks_for_tracks_and_reads_them() {
             artists: vec!["Rick Astley".to_owned()],
             duration_ms: 213_573,
             images: vec!["https://i.scdn.co/image/large".to_owned()],
+            explicit: false,
         }]
     );
 }
@@ -147,6 +148,7 @@ async fn playback_says_what_plays_and_where() {
                 id: Some("kitchen".to_owned()),
                 name: "Kitchen".to_owned(),
                 is_active: true,
+                kind: "Speaker".to_owned(),
             },
         })
     );
@@ -259,4 +261,101 @@ async fn the_real_spotify_answers_over_tls() {
         .await;
 
     assert!(matches!(refused, Err(Error::SignedOut)), "{refused:?}");
+}
+
+#[tokio::test]
+async fn pause_is_fine_when_the_music_was_already_paused() {
+    let (server, client) = spotify().await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/pause"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Restriction violated"))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client.pause().await.expect("already quiet");
+}
+
+#[tokio::test]
+async fn me_says_who_is_signed_in_and_whether_they_can_play() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "display_name": "Mila",
+            "images": [{ "url": "https://i.scdn.co/image/mila" }],
+            "product": "premium"
+        })))
+        .mount(&server)
+        .await;
+
+    let me = client.me().await.expect("Spotify answered");
+
+    assert_eq!(me.name, "Mila");
+    assert_eq!(me.image.as_deref(), Some("https://i.scdn.co/image/mila"));
+    assert!(me.premium);
+}
+
+#[tokio::test]
+async fn playlists_are_read_with_their_cover_and_size() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me/playlists"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [
+                { "id": "p1", "name": "Friday night", "images": [{ "url": "cover" }], "tracks": { "total": 42 } },
+                null,
+                { "id": "p2", "name": "Empty", "images": null }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let playlists = client.playlists().await.expect("Spotify answered");
+
+    assert_eq!(playlists.len(), 2);
+    assert_eq!(playlists[0].name, "Friday night");
+    assert_eq!(playlists[0].image.as_deref(), Some("cover"));
+    assert_eq!(playlists[0].tracks, 42);
+    assert_eq!(playlists[1].image, None);
+}
+
+#[tokio::test]
+async fn a_playlist_gives_its_tracks_and_leaves_out_what_cannot_be_queued() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/playlists/p1/tracks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items": [
+                { "track": track_json() },
+                { "track": null },
+                { "track": { "id": null, "name": "A local file", "duration_ms": 1 } }
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let tracks = client
+        .playlist_tracks("p1")
+        .await
+        .expect("Spotify answered");
+
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, song());
+}
+
+#[tokio::test]
+async fn top_tracks_asks_for_the_last_weeks() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me/top/tracks"))
+        .and(query_param("time_range", "short_term"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": [track_json()] })))
+        .mount(&server)
+        .await;
+
+    let tracks = client.top_tracks().await.expect("Spotify answered");
+
+    assert_eq!(tracks[0].name, "Never Gonna Give You Up");
+    assert!(!tracks[0].explicit);
 }

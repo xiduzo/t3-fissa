@@ -73,6 +73,25 @@ pub struct Track {
     pub duration_ms: u32,
     /// Cover art, largest first.
     pub images: Vec<String>,
+    pub explicit: bool,
+}
+
+/// The account a device is signed in to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub name: String,
+    pub image: Option<String>,
+    /// Only a Premium account can play.
+    pub premium: bool,
+}
+
+/// One of the account's playlists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    pub image: Option<String>,
+    pub tracks: u32,
 }
 
 /// A speaker Spotify can play on: a phone, a laptop, a Connect speaker.
@@ -82,6 +101,9 @@ pub struct Device {
     pub id: Option<String>,
     pub name: String,
     pub is_active: bool,
+    /// What Spotify calls it: `Speaker`, `TV`, `Smartphone`, `Computer`.
+    #[serde(rename = "type", default)]
+    pub kind: String,
 }
 
 /// What the account is playing right now.
@@ -215,6 +237,88 @@ impl Spotify {
         }))
     }
 
+    /// Pauses the music. Spotify refuses when it is already paused, which
+    /// is what was asked for.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn pause(&self) -> Result<(), Error> {
+        let request = self
+            .request(Method::PUT, "/me/player/pause")
+            .header(reqwest::header::CONTENT_LENGTH, 0);
+        match answered(request.send().await?).await {
+            Ok(_) | Err(Error::Refused(_) | Error::NoDevice) => Ok(()),
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Who is signed in.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn me(&self) -> Result<Account, Error> {
+        let request = self.request(Method::GET, "/me");
+        let me: wire::Me = answered(request.send().await?).await?.json().await?;
+        Ok(Account {
+            name: me.display_name.unwrap_or_default(),
+            image: me.images.into_iter().next().map(|image| image.url),
+            premium: me.product.as_deref() == Some("premium"),
+        })
+    }
+
+    /// The account's playlists, as Spotify orders them.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn playlists(&self) -> Result<Vec<Playlist>, Error> {
+        let request = self
+            .request(Method::GET, "/me/playlists")
+            .query(&[("limit", "20")]);
+        let page: wire::Playlists = answered(request.send().await?).await?.json().await?;
+        Ok(page.items.into_iter().flatten().map(Into::into).collect())
+    }
+
+    /// The first tracks of a playlist. Episodes and local files are left
+    /// out: they cannot be queued.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn playlist_tracks(&self, playlist: &str) -> Result<Vec<Track>, Error> {
+        let request = self
+            .request(Method::GET, &format!("/playlists/{playlist}/tracks"))
+            .query(&[("limit", "50")]);
+        let page: wire::Entries = answered(request.send().await?)
+            .await
+            .map_err(|error| match error {
+                Error::NoDevice => Error::Unexpected(StatusCode::NOT_FOUND),
+                other => other,
+            })?
+            .json()
+            .await?;
+        Ok(page
+            .items
+            .into_iter()
+            .filter_map(|entry| entry.track?.try_into().ok())
+            .collect())
+    }
+
+    /// What the account has played most in the last weeks.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn top_tracks(&self) -> Result<Vec<Track>, Error> {
+        let request = self
+            .request(Method::GET, "/me/top/tracks")
+            .query(&[("limit", "20"), ("time_range", "short_term")]);
+        let page: wire::Page = answered(request.send().await?).await?.json().await?;
+        Ok(page.items.into_iter().map(Into::into).collect())
+    }
+
     /// The speakers this account can play on.
     ///
     /// # Errors
@@ -292,6 +396,88 @@ mod wire {
         artists: Vec<Named>,
         duration_ms: u32,
         album: Option<Album>,
+        #[serde(default)]
+        explicit: bool,
+    }
+
+    /// An entry of a playlist. A local file has no id, and an entry whose
+    /// track Spotify removed has no track at all.
+    #[derive(Deserialize)]
+    pub(super) struct Entry {
+        pub(super) track: Option<Loose>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Loose {
+        id: Option<String>,
+        name: Option<String>,
+        #[serde(default)]
+        artists: Vec<Named>,
+        duration_ms: Option<u32>,
+        album: Option<Album>,
+        #[serde(default)]
+        explicit: bool,
+    }
+
+    impl TryFrom<Loose> for super::Track {
+        type Error = ();
+
+        fn try_from(loose: Loose) -> Result<Self, ()> {
+            Ok(Track {
+                id: loose.id.ok_or(())?,
+                name: loose.name.ok_or(())?,
+                artists: loose.artists,
+                duration_ms: loose.duration_ms.ok_or(())?,
+                album: loose.album,
+                explicit: loose.explicit,
+            }
+            .into())
+        }
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Entries {
+        pub(super) items: Vec<Entry>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Me {
+        pub(super) display_name: Option<String>,
+        #[serde(default)]
+        pub(super) images: Vec<Image>,
+        pub(super) product: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Playlists {
+        pub(super) items: Vec<Option<Playlist>>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Playlist {
+        id: String,
+        name: String,
+        images: Option<Vec<Image>>,
+        tracks: Option<Total>,
+    }
+
+    #[derive(Deserialize)]
+    struct Total {
+        total: u32,
+    }
+
+    impl From<Playlist> for super::Playlist {
+        fn from(playlist: Playlist) -> Self {
+            Self {
+                id: playlist.id,
+                name: playlist.name,
+                image: playlist
+                    .images
+                    .and_then(|images| images.into_iter().next())
+                    .map(|image| image.url),
+                tracks: playlist.tracks.map_or(0, |tracks| tracks.total),
+            }
+        }
     }
 
     #[derive(Deserialize)]
@@ -306,8 +492,8 @@ mod wire {
     }
 
     #[derive(Deserialize)]
-    struct Image {
-        url: String,
+    pub(super) struct Image {
+        pub(super) url: String,
     }
 
     impl From<Track> for super::Track {
@@ -325,6 +511,7 @@ mod wire {
                     .album
                     .map(|album| album.images.into_iter().map(|image| image.url).collect())
                     .unwrap_or_default(),
+                explicit: track.explicit,
             }
         }
     }

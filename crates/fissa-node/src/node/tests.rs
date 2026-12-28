@@ -78,6 +78,7 @@ pub(crate) fn add(id: &str) -> Action {
             artists: vec!["Someone".to_owned()],
             image: None,
             duration_ms: 200,
+            explicit: false,
         },
     }
 }
@@ -91,8 +92,8 @@ async fn two_devices_share_one_party() {
         .await
         .expect("the invite is accepted");
     let topic = Topic::from([1; 32]);
-    let roster = Roster::new(host.id());
-    let at_host = host.join(topic, roster.clone()).await.expect("host joins");
+    let roster = host.id();
+    let at_host = host.join(topic, roster).await.expect("host joins");
     let at_guest = guest.join(topic, roster).await.expect("guest joins");
 
     at_host.act(add(SONG)).await.expect("the host adds a track");
@@ -125,8 +126,8 @@ async fn two_devices_share_one_party() {
 async fn a_device_that_joins_late_catches_up() {
     let (host, host_address) = device().await;
     let topic = Topic::from([2; 32]);
-    let roster = Roster::new(host.id());
-    let at_host = host.join(topic, roster.clone()).await.expect("host joins");
+    let roster = host.id();
+    let at_host = host.join(topic, roster).await.expect("host joins");
     for id in ["first", "second", "third"] {
         at_host.act(add(id)).await.expect("the host adds a track");
     }
@@ -166,8 +167,8 @@ async fn two_devices_find_each_other_without_an_address() {
     let host = device_on_the_network(network_id).await;
     let guest = device_on_the_network(network_id).await;
     let topic = Topic::from([3; 32]);
-    let roster = Roster::new(host.id());
-    let at_host = host.join(topic, roster.clone()).await.expect("host joins");
+    let roster = host.id();
+    let at_host = host.join(topic, roster).await.expect("host joins");
     let at_guest = guest.join(topic, roster).await.expect("guest joins");
 
     at_host.act(add(SONG)).await.expect("the host adds a track");
@@ -205,7 +206,7 @@ async fn a_device_that_restarts_keeps_its_party_and_continues_its_log() {
     let folder = Folder::new();
     let key = SigningKey::generate();
     let topic = Topic::from([4; 32]);
-    let roster = Roster::new(key.verifying_key());
+    let roster = key.verifying_key();
     let start = || async {
         let (mut config, _) = on_this_machine();
         config.store = Some(folder.0.join("fissa.sqlite"));
@@ -216,7 +217,7 @@ async fn a_device_that_restarts_keeps_its_party_and_continues_its_log() {
 
     let before = {
         let node = start().await;
-        let fissa = node.join(topic, roster.clone()).await.expect("joins");
+        let fissa = node.join(topic, roster).await.expect("joins");
         fissa.act(add("first")).await.expect("adds a track");
         fissa.act(add("second")).await.expect("adds a track");
         fissa.party()
@@ -237,8 +238,8 @@ async fn a_device_that_restarts_keeps_its_party_and_continues_its_log() {
 async fn leaving_and_joining_again_keeps_the_party() {
     let (node, _) = device().await;
     let topic = Topic::from([5; 32]);
-    let roster = Roster::new(node.id());
-    let first = node.join(topic, roster.clone()).await.expect("joins");
+    let roster = node.id();
+    let first = node.join(topic, roster).await.expect("joins");
     first.act(add("first")).await.expect("adds a track");
     drop(first);
 

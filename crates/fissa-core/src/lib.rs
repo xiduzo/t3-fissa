@@ -7,15 +7,18 @@
 //! It does no I/O: no network, no clock, no storage, no Spotify. That is what
 //! lets it build for `wasm32-unknown-unknown`, which CI checks.
 
+pub mod hosting;
 pub mod op;
 pub mod party;
 pub mod player;
-pub mod roster;
 #[cfg(test)]
 mod testing;
 pub mod wire;
 
-pub use op::{Action, Op, TrackId, TrackInfo, Vote};
-pub use party::{Party, Play, Player, Queued, Unsettled, SKIP_PENALTY, STARTING_BALANCE};
+pub use hosting::Host;
+pub use op::{Action, Ending, HostAction, Op, Rules, TrackId, TrackInfo, Vote};
+pub use party::{
+    Closing, Dropped, Member, Party, Play, Player, Queued, Spots, Unsettled, HOUR, NAME_LENGTH,
+    SKIP_PENALTY, STARTING_BALANCE,
+};
 pub use player::{step, Step, TAKEOVER_AFTER};
-pub use roster::{Role, Roster};

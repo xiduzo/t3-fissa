@@ -24,7 +24,8 @@ fn a_party_through_the_door() {
         "a second start says who is already running"
     );
 
-    let invite = answer("host", None)["value"]
+    answer("setProfile", Some(json!({ "name": "Mila" })));
+    let invite = answer("host", Some(json!({ "name": "Mila's kitchen" })))["value"]
         .as_str()
         .expect("an invite")
         .to_owned();
@@ -52,6 +53,44 @@ fn a_party_through_the_door() {
     assert_eq!(view["queue"][0]["myVote"], "up");
     assert_eq!(view["queue"][0]["score"], 1);
     assert_eq!(answer("version", None)["value"], view["version"]);
+    assert_eq!(view["name"], "Mila's kitchen");
+    assert_eq!(view["host"]["name"], "Mila");
+    assert_eq!(view["isHost"], true);
+    assert_eq!(view["members"][0]["isMe"], true);
+    assert_eq!(view["rules"]["spotsPerHour"], 5);
+    assert_eq!(view["spots"]["used"], 1);
+
+    let rules = json!({
+        "name": "Balcony", "spotsPerHour": 3, "skipAt": -2, "duelEvery": null, "explicit": true
+    });
+    assert_eq!(
+        answer("setRules", Some(rules.clone())),
+        json!({ "value": null })
+    );
+    assert_eq!(answer("view", None)["value"]["rules"], rules);
+    assert_eq!(
+        answer("handOver", Some(json!({ "member": "nobody" })))["code"],
+        "not-a-member"
+    );
+    assert_eq!(answer("devices", None)["code"], "not-signed-in");
+    assert_eq!(answer("playOn", None)["code"], "not-signed-in");
+    let wind_down = json!({ "how": "windDown", "minutes": 30 });
+    assert_eq!(answer("end", Some(wind_down)), json!({ "value": null }));
+    let ending = &answer("view", None)["value"]["ending"];
+    assert_eq!(ending["how"], "windDown");
+    assert!(ending["untilMs"].as_u64().is_some_and(|until| until > 0));
+    assert_eq!(
+        answer("add", Some(json!({ "track": track })))["code"],
+        "closing"
+    );
+    answer("end", Some(json!({ "how": null })));
+    assert_eq!(answer("view", None)["value"]["ending"], Value::Null);
+    let taken = answer(
+        "takeBack",
+        Some(json!({ "track": "4uLU6hMCjMI75M1A2tKUQC" })),
+    );
+    assert_eq!(taken, json!({ "value": null }));
+    assert_eq!(answer("view", None)["value"]["queue"], json!([]));
 
     assert_eq!(
         answer("search", Some(json!({ "query": "rick" })))["code"],
@@ -62,7 +101,7 @@ fn a_party_through_the_door() {
         answer("join", Some(json!({ "invite": "hello" })))["code"],
         "bad-invite"
     );
-    answer("leave", None);
+    answer("leave", Some(json!({ "keepTracks": false })));
     assert_eq!(answer("view", None)["value"]["invite"], Value::Null);
 }
 

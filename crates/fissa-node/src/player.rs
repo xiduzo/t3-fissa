@@ -25,6 +25,9 @@ pub trait Speaker {
 
     /// Starts a track now.
     fn play(&self, track: &TrackId) -> impl Future<Output = Result<(), spotify::Error>> + Send;
+
+    /// Stops the music.
+    fn pause(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send;
 }
 
 /// Spotify, playing on one chosen device or on whichever is active.
@@ -40,6 +43,10 @@ impl Speaker for OnSpotify {
 
     async fn play(&self, track: &TrackId) -> Result<(), spotify::Error> {
         self.spotify.play(track, self.device.as_deref()).await
+    }
+
+    async fn pause(&self) -> Result<(), spotify::Error> {
+        self.spotify.pause().await
     }
 }
 
@@ -102,27 +109,39 @@ pub async fn run(
                     duration_ms,
                 }
             }
+            Step::Drop { track, term } => Action::TrackDropped { track, term },
+            Step::Stop { until } => {
+                // Best effort: if Spotify cannot be reached, the track runs
+                // out by itself.
+                let _ = speaker.pause().await;
+                wait(Some(until), &mut changes).await;
+                continue;
+            }
             Step::Wait { until } => {
-                let timer = async {
-                    match until {
-                        Some(until) => {
-                            tokio::time::sleep(Duration::from_micros(until.saturating_sub(now())))
-                                .await;
-                        }
-                        None => std::future::pending().await,
-                    }
-                };
-                tokio::select! {
-                    () = timer => {}
-                    // An error means the party was dropped: nothing to play for.
-                    party = changes.changed() => if party.is_err() {
-                        std::future::pending::<()>().await;
-                    },
-                }
+                wait(until, &mut changes).await;
                 continue;
             }
         };
         fissa.act(action).await?;
+    }
+}
+
+/// Waits until a time, in microseconds, or until the party changes.
+async fn wait(until: Option<u64>, changes: &mut tokio::sync::watch::Receiver<u64>) {
+    let timer = async {
+        match until {
+            Some(until) => {
+                tokio::time::sleep(Duration::from_micros(until.saturating_sub(now()))).await;
+            }
+            None => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        () = timer => {}
+        // An error means the party was dropped: nothing to play for.
+        party = changes.changed() => if party.is_err() {
+            std::future::pending::<()>().await;
+        },
     }
 }
 

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fissa_core::{wire, Action, Op, Party, Roster};
+use fissa_core::{wire, Action, Op, Party};
 use futures_util::StreamExt;
 use p2panda_core::operation::AnyOperation;
 use p2panda_core::{Body, Hash, Operation, SeqNum, SigningKey, Topic, VerifyingKey};
@@ -204,11 +204,12 @@ impl Node {
     }
 
     /// Joins a party and starts syncing it with every device that has it.
+    /// `owner` is the member who started it.
     ///
     /// # Errors
     ///
     /// When the store cannot be read or sync for the topic cannot be started.
-    pub async fn join(&self, topic: Topic, roster: Roster) -> Result<Fissa, Error> {
+    pub async fn join(&self, topic: Topic, owner: VerifyingKey) -> Result<Fissa, Error> {
         let (state, head) = self.stored(&topic).await?;
         let handle = self.sync.stream(topic, true).await.map_err(network)?;
         let mut events = handle.subscribe().await.map_err(network)?;
@@ -262,7 +263,7 @@ impl Node {
             topic,
             key: self.key.clone(),
             store: self.store.clone(),
-            roster,
+            owner,
             handle,
             head: tokio::sync::Mutex::new(head),
             state,
@@ -300,7 +301,8 @@ pub struct Fissa {
     topic: Topic,
     key: SigningKey,
     store: SqliteStore,
-    roster: Roster,
+    /// The member who started the party, as the invite names them.
+    owner: VerifyingKey,
     handle: SyncHandle<Operation, TopicLogSyncEvent>,
     /// The last entry of this device's own log. Held across a write, so two
     /// actions cannot claim the same position.
@@ -353,7 +355,7 @@ impl Fissa {
     #[must_use]
     pub fn party(&self) -> Party {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Party::fold(&self.roster, state.ops.values())
+        Party::fold(&self.owner, state.ops.values())
     }
 
     /// Changes whenever the party may have changed. Wait on it instead of

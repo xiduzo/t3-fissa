@@ -7,7 +7,7 @@
 
 use p2panda_core::{Hash, VerifyingKey};
 
-use crate::op::TrackId;
+use crate::op::{Ending, TrackId};
 use crate::party::Party;
 
 /// How long past the end of the last track a player may stay quiet before
@@ -23,6 +23,12 @@ pub enum Step {
     Claim { term: u64 },
     /// Start this track on Spotify, then record it as started.
     Start { track: TrackId, term: u64 },
+    /// Record this waiting track as dropped: the party voted it down.
+    Drop { track: TrackId, term: u64 },
+    /// Silence the speaker: the host skipped with nothing to play next, or
+    /// ended the party. Then nothing to do until this time, in microseconds,
+    /// or until the party changes.
+    Stop { until: u64 },
     /// Answer this spend.
     Settle {
         spend: Hash,
@@ -42,10 +48,8 @@ pub enum Step {
 pub fn step(party: &Party, me: &VerifyingKey, can_play: bool, now: u64) -> Step {
     let next = party.queue.first();
     let last = party.now_playing();
-    let ends = last.map(|play| {
-        play.started_at
-            .saturating_add(u64::from(play.duration_ms).saturating_mul(1_000))
-    });
+    let ends = last.map(crate::party::Play::ends_at);
+    let may_start = party.may_start(now);
 
     match &party.player {
         Some(player) if player.member == *me => {
@@ -57,18 +61,32 @@ pub fn step(party: &Party, me: &VerifyingKey, can_play: bool, now: u64) -> Step 
                     accepted: party.balance(&spend.by) >= i64::from(spend.amount),
                 };
             }
+            let skip_at = i64::from(party.rules.skip_at);
+            if let Some(out) = party
+                .queue
+                .iter()
+                .find(|queued| skip_at < 0 && queued.score <= skip_at)
+            {
+                return Step::Drop {
+                    track: out.track.clone(),
+                    term,
+                };
+            }
             let cut_short = last.is_some_and(|play| play.skipped);
+            let stopped =
+                cut_short || matches!(party.ending, Some(closing) if closing.how == Ending::Now);
             match (ends, next) {
-                (Some(until), _) if now < until && !cut_short => Step::Wait { until: Some(until) },
-                (_, Some(queued)) => Step::Start {
+                (Some(until), _) if now < until && !stopped => Step::Wait { until: Some(until) },
+                (_, Some(queued)) if may_start => Step::Start {
                     track: queued.track.clone(),
                     term,
                 },
-                (_, None) => Step::Wait { until: None },
+                (Some(until), _) if now < until => Step::Stop { until },
+                _ => Step::Wait { until: None },
             }
         }
         // With nothing to play there is nothing to take over for.
-        _ if !can_play || next.is_none() => Step::Wait { until: None },
+        _ if !can_play || next.is_none() || !may_start => Step::Wait { until: None },
         None => Step::Claim { term: 1 },
         Some(player) => {
             let quiet_since = ends.unwrap_or_default().max(player.claimed_at);
@@ -90,7 +108,6 @@ pub fn step(party: &Party, me: &VerifyingKey, can_play: bool, now: u64) -> Step 
 mod tests {
     use super::*;
     use crate::op::{Action, Op};
-    use crate::roster::Roster;
     use crate::testing::{track, Member};
 
     const SECOND: u64 = 1_000_000;
@@ -112,7 +129,7 @@ mod tests {
     }
 
     fn party(owner: &Member, ops: &[Op]) -> Party {
-        Party::fold(&Roster::new(owner.key), ops)
+        Party::fold(&owner.key, ops)
     }
 
     #[test]
@@ -277,6 +294,102 @@ mod tests {
             Step::Wait {
                 until: Some(100 * SECOND + TAKEOVER_AFTER)
             }
+        );
+    }
+
+    #[test]
+    fn the_player_drops_a_track_the_party_voted_down() {
+        let (me, ann, bo, cy) = (Member::new(), Member::new(), Member::new(), Member::new());
+        let down = |member: &Member| member.vote("song", 0, crate::op::Vote::Down);
+        let mut ops = vec![claimed_at(&me, 0), ann.add("song"), down(&bo), down(&cy)];
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, 0),
+            Step::Start {
+                track: track("song"),
+                term: 1
+            },
+            "two down is not three"
+        );
+
+        ops.push(down(&me));
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, 0),
+            Step::Drop {
+                track: track("song"),
+                term: 1
+            }
+        );
+        assert_eq!(
+            step(&party(&me, &ops), &ann.key, true, 0),
+            Step::Wait {
+                until: Some(TAKEOVER_AFTER)
+            },
+            "only the player drops"
+        );
+    }
+
+    #[test]
+    fn the_player_stops_the_music_when_the_host_ends_the_party() {
+        use crate::op::HostAction;
+        let me = Member::new();
+        let end = me.host(
+            0,
+            HostAction::End {
+                how: Some(Ending::Now),
+            },
+        );
+        let ops = [
+            claimed_at(&me, 0),
+            started_at(&me, "song", SECOND),
+            me.add("next"),
+            end,
+        ];
+
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            step(&party, &me.key, true, 10 * SECOND),
+            Step::Stop {
+                until: 181 * SECOND
+            }
+        );
+        assert_eq!(
+            step(&party, &me.key, true, 200 * SECOND),
+            Step::Wait { until: None },
+            "nothing is playing any more"
+        );
+    }
+
+    #[test]
+    fn a_skip_with_nothing_next_stops_the_music() {
+        let me = Member::new();
+        let play = started_at(&me, "song", SECOND);
+        let ops = [claimed_at(&me, 0), play.clone(), me.skip(&play)];
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, 10 * SECOND),
+            Step::Stop {
+                until: 181 * SECOND
+            }
+        );
+    }
+
+    #[test]
+    fn nobody_takes_over_a_party_that_may_not_start_a_track() {
+        use crate::op::HostAction;
+        let (host, me) = (Member::new(), Member::new());
+        let end = host.host(
+            0,
+            HostAction::End {
+                how: Some(Ending::Now),
+            },
+        );
+        let ops = [claimed_at(&host, 0), host.add("song"), end];
+
+        assert_eq!(
+            step(&party(&host, &ops), &me.key, true, 60 * SECOND),
+            Step::Wait { until: None }
         );
     }
 }

@@ -3,21 +3,28 @@
 //! Every rule here is chosen so that the result does not depend on the order
 //! operations arrive in:
 //!
-//! - **Members.** Operations from a member the roster has removed are not
-//!   heard. An operation seen twice counts once.
+//! - **Host.** See [`crate::hosting`]. What hosts did is one line with no
+//!   forks, so the latest rules and the latest word on ending are the last in
+//!   that line.
+//! - **Members.** Operations from a member a host removed are not heard,
+//!   apart from what they did as a host. The host is never removed. An
+//!   operation seen twice counts once. A member is here from their `Hello`
+//!   until their `Leave`.
 //! - **Player.** The claim with the lowest id holds its term. The holder of
 //!   the highest term is the player.
-//! - **Plays.** A `TrackStarted` counts only from the holder of its term.
-//!   Plays are ordered by term, then by position in the player's log. The
-//!   last one is what is playing now.
-//! - **Tracks.** A track belongs to whoever added it first, among the adds
-//!   that were not taken back.
+//! - **Plays.** A `TrackStarted` or `TrackDropped` counts only from the
+//!   holder of its term. They are ordered by term, then by position in the
+//!   player's log. Each one ends the track's round. The last play is what is
+//!   playing now.
+//! - **Tracks.** In a round, a track belongs to whoever added it first for
+//!   that round, among the adds that were not taken back. With no add for the
+//!   round, it still belongs to its owner of the round before.
 //! - **Queue.** A track waits in its current round if it was added for that
 //!   round or holds a vote from it. Highest score first, then longest
 //!   waiting. The track that is playing does not wait.
 //! - **Points.** Everyone starts with 50. A track's owner earns each vote
 //!   others cast on it, earns its score again when it plays, and loses 5 when
-//!   a host skips it. A member's vote on their own track earns them nothing.
+//!   the host skips it. A member's vote on their own track earns them nothing.
 //!   A spend costs points only once the player accepts it.
 
 use std::cmp::Reverse;
@@ -25,14 +32,61 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::{Hash, VerifyingKey};
 
-use crate::op::{Action, Op, TrackId, TrackInfo, Vote};
-use crate::roster::Roster;
+use crate::hosting::{hosting, Host, Hosting};
+use crate::op::{Action, Ending, HostAction, Op, Rules, TrackId, TrackInfo, Vote};
 
 /// What every member starts with.
 pub const STARTING_BALANCE: i64 = 50;
 
-/// What a track's owner loses when a host skips it.
+/// What a track's owner loses when the host skips it.
 pub const SKIP_PENALTY: i64 = -5;
+
+/// An hour, in microseconds: how long an add uses a spot.
+pub const HOUR: u64 = 3_600_000_000;
+
+/// The most characters of a name that are shown.
+pub const NAME_LENGTH: usize = 40;
+
+/// Someone who said hello.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub key: VerifyingKey,
+    pub name: String,
+    pub image: Option<String>,
+    /// Their clock at their first hello, in microseconds.
+    pub joined_at: u64,
+    /// `false` once they said they went home.
+    pub here: bool,
+}
+
+/// How many tracks a member added in the last hour, against the limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spots {
+    pub used: u32,
+    /// 0 is no limit.
+    pub limit: u32,
+    /// When a member who is out of spots gets one back, in microseconds.
+    pub frees_at: Option<u64>,
+}
+
+/// The host's word that the party is ending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closing {
+    pub how: Ending,
+    /// The host's clock when they said it, in microseconds.
+    pub at: u64,
+}
+
+/// A waiting track the player took out because the party voted it down.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    /// Id of the `TrackDropped` operation.
+    pub id: Hash,
+    pub track: TrackId,
+    pub added_by: Option<VerifyingKey>,
+    /// The player's clock when it happened, in microseconds.
+    pub at: u64,
+}
 
 /// The member whose Spotify account plays the music.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,18 +118,39 @@ pub struct Play {
     pub started_at: u64,
     pub duration_ms: u32,
     pub skipped: bool,
+    /// Whose track it was in the round that played.
+    pub added_by: Option<VerifyingKey>,
+    /// The track's score when it started.
+    pub score: i64,
+}
+
+impl Play {
+    /// When the track is over on the player's clock, in microseconds.
+    #[must_use]
+    pub fn ends_at(&self) -> u64 {
+        self.started_at
+            .saturating_add(u64::from(self.duration_ms).saturating_mul(1_000))
+    }
 }
 
 /// A track waiting to be played.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queued {
     pub track: TrackId,
+    /// Id of the `AddTrack` the track belongs to this round.
+    pub add: Hash,
     pub added_by: VerifyingKey,
     pub score: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Party {
+    pub host: Host,
+    pub rules: Rules,
+    /// Everyone who said hello and was not removed, first to arrive first.
+    pub members: Vec<Member>,
+    /// Set while the host is ending the party.
+    pub ending: Option<Closing>,
     pub player: Option<Player>,
     /// Everything that played, oldest first.
     pub plays: Vec<Play>,
@@ -83,6 +158,12 @@ pub struct Party {
     pub queue: Vec<Queued>,
     /// Spends waiting for the player's answer, oldest first.
     pub unsettled: Vec<Unsettled>,
+    /// The tracks the party voted out, oldest first.
+    pub dropped: Vec<Dropped>,
+    /// How many votes stand, over every track and round.
+    pub votes_cast: usize,
+    /// When each member added the tracks that use a spot, oldest first.
+    added: BTreeMap<VerifyingKey, Vec<u64>>,
     rounds: BTreeMap<TrackId, u32>,
     info: BTreeMap<TrackId, TrackInfo>,
     /// Each member's standing vote on a track in its current round.
@@ -121,88 +202,127 @@ impl Party {
         self.standing.get(&(track.clone(), *member)).copied()
     }
 
+    /// Who a member is, if they said hello.
+    #[must_use]
+    pub fn member(&self, key: &VerifyingKey) -> Option<&Member> {
+        self.members.iter().find(|member| member.key == *key)
+    }
+
+    /// How many of their spots a member has used, on their own clock. A
+    /// track the party voted out gives its spot back.
+    #[must_use]
+    pub fn spots(&self, member: &VerifyingKey, now: u64) -> Spots {
+        let limit = self.rules.spots_per_hour;
+        let since = now.saturating_sub(HOUR);
+        let recent: Vec<u64> = self
+            .added
+            .get(member)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|at| *at > since)
+            .collect();
+        let used = u32::try_from(recent.len()).unwrap_or(u32::MAX);
+        // A spot is free again once enough adds are older than an hour.
+        let frees_at = (limit > 0 && used >= limit)
+            .then(|| recent.get((used - limit) as usize).copied())
+            .flatten()
+            .map(|at| at.saturating_add(HOUR));
+        Spots {
+            used,
+            limit,
+            frees_at,
+        }
+    }
+
+    /// Whether nothing is playing, by the player's clock.
+    #[must_use]
+    pub fn idle(&self, now: u64) -> bool {
+        self.now_playing()
+            .is_none_or(|play| play.skipped || now >= play.ends_at())
+    }
+
+    /// Whether the player may start another track: `false` once the ending
+    /// the host chose has no room for one.
+    #[must_use]
+    pub fn may_start(&self, now: u64) -> bool {
+        match self.ending {
+            None => true,
+            Some(Closing {
+                how: Ending::Now, ..
+            }) => false,
+            Some(Closing {
+                how: Ending::WindDown { until },
+                ..
+            }) => now < until,
+            Some(Closing {
+                how: Ending::LastTrack,
+                at,
+            }) => !self.plays.iter().any(|play| play.started_at >= at),
+        }
+    }
+
+    /// Whether the party has ended.
+    #[must_use]
+    pub fn over(&self, now: u64) -> bool {
+        match self.ending {
+            None => false,
+            Some(Closing {
+                how: Ending::Now, ..
+            }) => true,
+            Some(_) => self.idle(now) && (self.queue.is_empty() || !self.may_start(now)),
+        }
+    }
+
     /// A member's points.
     #[must_use]
     pub fn balance(&self, member: &VerifyingKey) -> i64 {
         STARTING_BALANCE + self.earned.get(member).copied().unwrap_or_default()
     }
 
-    /// Builds the party from every operation known so far.
+    /// Builds the party from every operation known so far. `owner` is the
+    /// member who started it, as the invite names them.
     #[must_use]
-    pub fn fold<'a>(roster: &Roster, ops: impl IntoIterator<Item = &'a Op>) -> Self {
-        let ops: BTreeMap<Hash, &'a Op> = ops
+    pub fn fold<'a>(owner: &VerifyingKey, ops: impl IntoIterator<Item = &'a Op>) -> Self {
+        let all: BTreeMap<Hash, &'a Op> = ops.into_iter().map(|op| (op.id, op)).collect();
+        let Hosting { host, acts } = hosting(*owner, &all);
+
+        let Decided {
+            rules,
+            ending,
+            removed,
+            skipped,
+            taken_back,
+        } = decided(acts, &host);
+        let ops: BTreeMap<Hash, &'a Op> = all
             .into_iter()
-            .filter(|op| roster.role(&op.author).is_some())
-            .map(|op| (op.id, op))
+            .filter(|(_, op)| !removed.contains(&op.author))
             .collect();
 
+        let (members, left_without) = members(&ops);
         let holders = holders(&ops);
-        let adds = live_adds(&ops, roster);
+        let adds = live_adds(&ops, &taken_back, &left_without);
         let votes = latest_votes(&ops);
-        // A track belongs to its earliest add, which also says how it is shown.
-        let first_adds: BTreeMap<&TrackId, &Op> = adds
-            .iter()
-            .filter_map(|(track, adds)| {
-                let first = adds.iter().min_by_key(|(op, _)| (op.timestamp, op.id))?;
-                Some((*track, first.0))
-            })
-            .collect();
-        let owners: BTreeMap<&TrackId, VerifyingKey> = first_adds
-            .iter()
-            .map(|(track, add)| (*track, add.author))
-            .collect();
-        let info = first_adds
-            .iter()
-            .filter_map(|(track, add)| match &add.action {
-                Action::AddTrack { info, .. } => Some(((*track).clone(), info.clone())),
-                _ => None,
-            })
-            .collect();
-        let skipped: BTreeSet<Hash> = ops
-            .values()
-            .filter_map(|op| match op.action {
-                Action::Skip { play } if roster.is_host(&op.author) => Some(play),
-                _ => None,
-            })
-            .collect();
 
-        let mut earned: BTreeMap<VerifyingKey, i64> = BTreeMap::new();
-        let mut rounds: BTreeMap<&TrackId, u32> = BTreeMap::new();
-        let mut plays = Vec::new();
-        for op in started(&ops, &holders) {
-            let Action::TrackStarted {
-                track,
-                term,
-                duration_ms,
-            } = &op.action
-            else {
-                continue;
-            };
-            let round = rounds.entry(track).or_default();
-            let was_skipped = skipped.contains(&op.id);
-            if let Some(owner) = owners.get(track) {
-                let reward = tally(votes.get(&(track, *round)), Some(owner));
-                let penalty = if was_skipped { SKIP_PENALTY } else { 0 };
-                *earned.entry(*owner).or_default() += reward + penalty;
-            }
-            *round += 1;
-            plays.push(Play {
-                id: op.id,
-                track: track.clone(),
-                by: op.author,
-                term: *term,
-                started_at: op.timestamp,
-                duration_ms: *duration_ms,
-                skipped: was_skipped,
-            });
-        }
+        let Played {
+            plays,
+            dropped,
+            voted_out,
+            rounds,
+            mut earned,
+        } = played(&records(&ops, &holders), &adds, &votes, &skipped);
 
         // Votes received. A vote for a round the track has not reached earns
         // nothing, or one member could vote in a thousand rounds at once.
+        let mut votes_cast = 0;
         for ((track, round), cast) in &votes {
+            votes_cast += cast
+                .values()
+                .filter(|(_, vote)| *vote != Vote::Cleared)
+                .count();
             let reached = rounds.get(track).copied().unwrap_or_default();
-            if let (true, Some(owner)) = (*round <= reached, owners.get(track)) {
-                *earned.entry(*owner).or_default() += tally(Some(cast), Some(owner));
+            if let (true, Some(owner)) = (*round <= reached, owner_of(&adds, track, *round)) {
+                *earned.entry(owner.author).or_default() += tally(Some(cast), Some(&owner.author));
             }
         }
 
@@ -215,23 +335,55 @@ impl Party {
 
         let playing = plays.last().map(|play| &play.track);
         let waiting = waiting(&adds, &votes, &rounds, playing);
+        let current = |track: &TrackId| {
+            let round = rounds.get(track).copied().unwrap_or_default();
+            owner_of(&adds, track, round)
+        };
 
         let queue = waiting
             .into_iter()
             .filter_map(|(score, track)| {
+                let add = current(track)?;
                 Some(Queued {
                     track: track.clone(),
-                    added_by: *owners.get(track)?,
+                    add: add.id,
+                    added_by: add.author,
                     score,
                 })
             })
             .collect();
+        let info = adds
+            .keys()
+            .filter_map(|track| match &current(track)?.action {
+                Action::AddTrack { info, .. } => Some(((*track).clone(), info.clone())),
+                _ => None,
+            })
+            .collect();
+
+        let mut added: BTreeMap<VerifyingKey, Vec<u64>> = BTreeMap::new();
+        for (track, track_adds) in &adds {
+            for (add, round) in track_adds {
+                if !voted_out.contains(&(*track, *round)) {
+                    added.entry(add.author).or_default().push(add.timestamp);
+                }
+            }
+        }
+        for times in added.values_mut() {
+            times.sort_unstable();
+        }
 
         Self {
+            host,
+            rules,
+            members,
+            ending,
             player: player(&ops, &holders),
             plays,
             queue,
             unsettled,
+            dropped,
+            votes_cast,
+            added,
             rounds: rounds
                 .into_iter()
                 .map(|(track, round)| (track.clone(), round))
@@ -241,6 +393,179 @@ impl Party {
             earned,
         }
     }
+}
+
+/// What the hosts decided, from everything they did, oldest first.
+struct Decided {
+    rules: Rules,
+    ending: Option<Closing>,
+    removed: BTreeSet<VerifyingKey>,
+    /// Plays cut short, by the id of their `TrackStarted`.
+    skipped: BTreeSet<Hash>,
+    /// Adds a host took back, by id.
+    taken_back: BTreeSet<Hash>,
+}
+
+fn decided(acts: Vec<(&Op, &HostAction)>, host: &Host) -> Decided {
+    let mut decided = Decided {
+        rules: Rules::default(),
+        ending: None,
+        removed: BTreeSet::new(),
+        skipped: BTreeSet::new(),
+        taken_back: BTreeSet::new(),
+    };
+    for (op, does) in acts {
+        match does {
+            HostAction::SetRules(rules) => decided.rules = rules.clone(),
+            HostAction::End { how } => {
+                decided.ending = how.map(|how| Closing {
+                    how,
+                    at: op.timestamp,
+                });
+            }
+            HostAction::Remove { member } => {
+                decided.removed.insert(*member);
+            }
+            HostAction::Skip { play } => {
+                decided.skipped.insert(*play);
+            }
+            HostAction::RemoveTrack { add } => {
+                decided.taken_back.insert(*add);
+            }
+            HostAction::HandOver { .. } => {}
+        }
+    }
+    decided.removed.remove(&host.member);
+    decided.rules.name = decided.rules.name.chars().take(NAME_LENGTH).collect();
+    decided
+}
+
+/// What the players recorded, and what it did to rounds and points.
+struct Played<'a> {
+    plays: Vec<Play>,
+    dropped: Vec<Dropped>,
+    /// The rounds that ended with the track voted out.
+    voted_out: BTreeSet<(&'a TrackId, u32)>,
+    /// The round each track is in now.
+    rounds: BTreeMap<&'a TrackId, u32>,
+    earned: BTreeMap<VerifyingKey, i64>,
+}
+
+fn played<'a>(
+    records: &[&'a Op],
+    adds: &BTreeMap<&'a TrackId, Vec<(&'a Op, u32)>>,
+    votes: &BTreeMap<(&'a TrackId, u32), Cast<'a>>,
+    skipped: &BTreeSet<Hash>,
+) -> Played<'a> {
+    let mut played = Played {
+        plays: Vec::new(),
+        dropped: Vec::new(),
+        voted_out: BTreeSet::new(),
+        rounds: BTreeMap::new(),
+        earned: BTreeMap::new(),
+    };
+    for op in records {
+        match &op.action {
+            Action::TrackStarted {
+                track,
+                term,
+                duration_ms,
+            } => {
+                let round = played.rounds.entry(track).or_default();
+                let owner = owner_of(adds, track, *round).map(|add| add.author);
+                let cast = votes.get(&(track, *round));
+                let was_skipped = skipped.contains(&op.id);
+                if let Some(owner) = owner {
+                    let penalty = if was_skipped { SKIP_PENALTY } else { 0 };
+                    *played.earned.entry(owner).or_default() += tally(cast, Some(&owner)) + penalty;
+                }
+                played.plays.push(Play {
+                    id: op.id,
+                    track: track.clone(),
+                    by: op.author,
+                    term: *term,
+                    started_at: op.timestamp,
+                    duration_ms: *duration_ms,
+                    skipped: was_skipped,
+                    added_by: owner,
+                    score: tally(cast, None),
+                });
+                *round += 1;
+            }
+            Action::TrackDropped { track, .. } => {
+                let round = played.rounds.entry(track).or_default();
+                played.dropped.push(Dropped {
+                    id: op.id,
+                    track: track.clone(),
+                    added_by: owner_of(adds, track, *round).map(|add| add.author),
+                    at: op.timestamp,
+                });
+                played.voted_out.insert((track, *round));
+                *round += 1;
+            }
+            _ => {}
+        }
+    }
+    played
+}
+
+/// Everyone who said hello, first to arrive first. Also, for each member who
+/// went home without leaving their tracks: where in their log they said so.
+fn members(ops: &BTreeMap<Hash, &Op>) -> (Vec<Member>, BTreeMap<VerifyingKey, u64>) {
+    // What each member said about being here, in the order they said it.
+    let mut said: BTreeMap<VerifyingKey, Vec<&Op>> = BTreeMap::new();
+    for op in ops.values().copied() {
+        if matches!(op.action, Action::Hello { .. } | Action::Leave { .. }) {
+            said.entry(op.author).or_default().push(op);
+        }
+    }
+
+    let mut members = Vec::new();
+    let mut left_without = BTreeMap::new();
+    for (key, mut said) in said {
+        said.sort_unstable_by_key(|op| (op.seq, op.id));
+        let took_tracks = said.iter().rev().find_map(|op| match op.action {
+            Action::Leave { keep_tracks: false } => Some(op.seq),
+            _ => None,
+        });
+        if let Some(seq) = took_tracks {
+            left_without.insert(key, seq);
+        }
+        let mut hellos = said.iter().filter_map(|op| match &op.action {
+            Action::Hello { name, image } => Some((op.timestamp, name, image)),
+            _ => None,
+        });
+        let Some(first) = hellos.next() else { continue };
+        let (_, name, image) = hellos.next_back().unwrap_or(first);
+        members.push(Member {
+            key,
+            name: name.chars().take(NAME_LENGTH).collect(),
+            image: image.clone(),
+            joined_at: first.0,
+            here: matches!(said.last().map(|op| &op.action), Some(Action::Hello { .. })),
+        });
+    }
+    members.sort_unstable_by_key(|member| (member.joined_at, member.key));
+    (members, left_without)
+}
+
+/// The add a track belongs to in a round: the earliest one for that round,
+/// or for the nearest round before it that has one.
+fn owner_of<'a>(
+    adds: &BTreeMap<&TrackId, Vec<(&'a Op, u32)>>,
+    track: &TrackId,
+    round: u32,
+) -> Option<&'a Op> {
+    let adds = adds.get(track)?;
+    let rounds = || adds.iter().map(|(_, for_round)| *for_round);
+    let nearest = rounds()
+        .filter(|for_round| *for_round <= round)
+        .max()
+        .or_else(|| rounds().min())?;
+    adds.iter()
+        .filter(|(_, for_round)| *for_round == nearest)
+        .map(|(add, _)| *add)
+        .min_by_key(|add| (add.timestamp, add.id))
 }
 
 /// The tracks that wait, in play order, each with its score.
@@ -309,42 +634,50 @@ fn holders(ops: &BTreeMap<Hash, &Op>) -> BTreeMap<u64, VerifyingKey> {
     holders
 }
 
-/// Every `TrackStarted` from the holder of its term, in play order.
-fn started<'a>(ops: &BTreeMap<Hash, &'a Op>, holders: &BTreeMap<u64, VerifyingKey>) -> Vec<&'a Op> {
-    let mut started: Vec<(u64, u64, Hash, &Op)> = ops
+/// Every `TrackStarted` and `TrackDropped` from the holder of its term, in
+/// the order the players wrote them.
+fn records<'a>(ops: &BTreeMap<Hash, &'a Op>, holders: &BTreeMap<u64, VerifyingKey>) -> Vec<&'a Op> {
+    let mut records: Vec<(u64, u64, Hash, &Op)> = ops
         .values()
         .filter_map(|op| match &op.action {
-            Action::TrackStarted { term, .. } if holders.get(term) == Some(&op.author) => {
+            Action::TrackStarted { term, .. } | Action::TrackDropped { term, .. }
+                if holders.get(term) == Some(&op.author) =>
+            {
                 Some((*term, op.seq, op.id, *op))
             }
             _ => None,
         })
         .collect();
-    started.sort_unstable_by_key(|(term, seq, id, _)| (*term, *seq, *id));
-    started.into_iter().map(|(_, _, _, op)| op).collect()
+    records.sort_unstable_by_key(|(term, seq, id, _)| (*term, *seq, *id));
+    records.into_iter().map(|(_, _, _, op)| op).collect()
 }
 
-/// The adds that were not taken back, with the round each is for.
+/// The adds that still count, with the round each is for. An add stops
+/// counting when its author or a host takes it back, and when its author
+/// goes home without leaving their tracks.
 fn live_adds<'a>(
     ops: &BTreeMap<Hash, &'a Op>,
-    roster: &Roster,
+    by_a_host: &BTreeSet<Hash>,
+    left_without: &BTreeMap<VerifyingKey, u64>,
 ) -> BTreeMap<&'a TrackId, Vec<(&'a Op, u32)>> {
-    let taken_back: BTreeSet<Hash> = ops
+    let by_its_author: BTreeSet<Hash> = ops
         .values()
         .filter_map(|op| {
             let Action::RemoveTrack { add } = op.action else {
                 return None;
             };
-            let added = ops.get(&add)?;
-            let allowed = added.author == op.author || roster.is_host(&op.author);
-            (allowed && matches!(added.action, Action::AddTrack { .. })).then_some(add)
+            (ops.get(&add)?.author == op.author).then_some(add)
         })
         .collect();
 
     let mut adds: BTreeMap<&TrackId, Vec<(&Op, u32)>> = BTreeMap::new();
     for op in ops.values().copied() {
         if let Action::AddTrack { track, round, .. } = &op.action {
-            if !taken_back.contains(&op.id) {
+            let taken_back = by_its_author.contains(&op.id) || by_a_host.contains(&op.id);
+            let went_home = left_without
+                .get(&op.author)
+                .is_some_and(|left| op.seq < *left);
+            if !taken_back && !went_home {
                 adds.entry(track).or_default().push((op, *round));
             }
         }

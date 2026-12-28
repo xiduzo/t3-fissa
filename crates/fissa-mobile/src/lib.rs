@@ -16,8 +16,8 @@ use std::net::SocketAddr;
 use std::panic::catch_unwind;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use fissa_core::{TrackId, Vote};
-use fissa_node::app::{App, AppError, Invite, Settings};
+use fissa_core::{Ending, TrackId, Vote};
+use fissa_node::app::{App, AppError, Invite, RulesView, Settings};
 use fissa_node::spotify::Track;
 use p2panda_core::VerifyingKey;
 use serde::de::DeserializeOwned;
@@ -29,7 +29,7 @@ pub mod android;
 
 /// Goes up when an operation or a field is renamed, removed or changes
 /// meaning. New operations and new optional fields leave it alone.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// The one node of this process.
 static APP: Mutex<Option<Arc<App>>> = Mutex::new(None);
@@ -64,6 +64,8 @@ struct Found {
     artists: Vec<String>,
     image: Option<String>,
     duration_ms: u32,
+    #[serde(default)]
+    explicit: bool,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +110,71 @@ struct Cast {
 }
 
 #[derive(Deserialize)]
+struct Host {
+    /// What to call the party.
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Leave {
+    /// Whether this member's tracks stay in the queue. Absent: they stay.
+    keep_tracks: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct SetProfile {
+    name: String,
+    image: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlayOn {
+    /// A Spotify device id. Absent: whichever speaker Spotify has active.
+    device: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OfPlaylist {
+    playlist: String,
+}
+
+#[derive(Deserialize)]
+struct OfTrack {
+    track: String,
+}
+
+#[derive(Deserialize)]
+struct OfMember {
+    member: String,
+}
+
+/// How to end the party. Absent `how` calls the ending off.
+#[derive(Deserialize)]
+struct End {
+    how: Option<HowToEnd>,
+    /// For a wind-down: how long the queue may still play.
+    minutes: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum HowToEnd {
+    LastTrack,
+    WindDown,
+    Now,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Speaker {
+    id: Option<String>,
+    name: String,
+    is_active: bool,
+    kind: String,
+}
+
+#[derive(Deserialize)]
 struct Know {
     peer: String,
     addresses: Vec<SocketAddr>,
@@ -127,21 +194,117 @@ pub fn call(op: &str, request: Option<&str>) -> String {
 }
 
 fn run(op: &str, request: Option<&str>) -> Result<Value, Fault> {
-    match op {
-        "start" => return start(&read(request)?),
-        "version" => return done(app()?.version()),
-        "view" => return done(app()?.view()),
-        "host" => return done(app()?.host()?.to_string()),
+    if let Some(answer) = asked(op, request)? {
+        return Ok(answer);
+    }
+    // The other operations answer nothing: the app reads the new view.
+    told(op, request).map(|()| Value::Null)
+}
+
+/// The operations that answer something. `None` for any other operation.
+fn asked(op: &str, request: Option<&str>) -> Result<Option<Value>, Fault> {
+    let answer = match op {
+        "start" => start(&read(request)?),
+        "version" => done(app()?.version()),
+        "view" => done(app()?.view()),
+        "host" => {
+            let host: Host = read(request)?;
+            done(app()?.host(host.name.as_deref())?.to_string())
+        }
+        "account" => {
+            let account = app()?.account()?;
+            done(json!({
+                "name": account.name,
+                "image": account.image,
+                "premium": account.premium,
+            }))
+        }
+        "devices" => {
+            let devices = app()?.devices()?;
+            let speakers: Vec<Speaker> = devices
+                .into_iter()
+                .map(|device| Speaker {
+                    id: device.id,
+                    name: device.name,
+                    is_active: device.is_active,
+                    kind: device.kind,
+                })
+                .collect();
+            done(speakers)
+        }
+        "suggestions" => {
+            let found = app()?.suggestions()?;
+            done(found.into_iter().map(Found::from).collect::<Vec<_>>())
+        }
+        "playlists" => {
+            let playlists = app()?.playlists()?;
+            let shown: Vec<Value> = playlists
+                .into_iter()
+                .map(|playlist| {
+                    json!({
+                        "id": playlist.id,
+                        "name": playlist.name,
+                        "image": playlist.image,
+                        "tracks": playlist.tracks,
+                    })
+                })
+                .collect();
+            done(shown)
+        }
+        "addPlaylist" => {
+            let of: OfPlaylist = read(request)?;
+            done(app()?.add_playlist(&of.playlist)?)
+        }
         "search" => {
             let search: Search = read(request)?;
             let found = app()?.search(&search.query)?;
-            return done(found.into_iter().map(Found::from).collect::<Vec<_>>());
+            done(found.into_iter().map(Found::from).collect::<Vec<_>>())
         }
+        _ => return Ok(None),
+    };
+    answer.map(Some)
+}
+
+/// The operations that only do something.
+fn told(op: &str, request: Option<&str>) -> Result<(), Fault> {
+    match op {
         "join" => {
             let join: Join = read(request)?;
             app()?.join(&join.invite.parse::<Invite>()?)?;
         }
-        "leave" => app()?.leave(),
+        "leave" => {
+            let leave: Leave = read(request)?;
+            app()?.leave(leave.keep_tracks.unwrap_or(true));
+        }
+        "setProfile" => {
+            let profile: SetProfile = read(request)?;
+            app()?.set_profile(&profile.name, profile.image)?;
+        }
+        "signOut" => app()?.sign_out(),
+        "playOn" => {
+            let on: PlayOn = read(request)?;
+            app()?.play_on(on.device)?;
+        }
+        "takeBack" => {
+            let of: OfTrack = read(request)?;
+            app()?.take_back(&of.track)?;
+        }
+        "setRules" => {
+            let rules: RulesView = read(request)?;
+            app()?.set_rules(rules.into())?;
+        }
+        "handOver" => {
+            let of: OfMember = read(request)?;
+            app()?.hand_over(&of.member)?;
+        }
+        "remove" => {
+            let of: OfMember = read(request)?;
+            app()?.remove(&of.member)?;
+        }
+        "end" => {
+            let end: End = read(request)?;
+            app()?.end(end.how.map(|how| ending(&how, end.minutes)))?;
+        }
         "signIn" => {
             let sign_in: SignIn = read(request)?;
             app()?.sign_in(&sign_in.access_token, sign_in.device, sign_in.play);
@@ -170,8 +333,27 @@ fn run(op: &str, request: Option<&str>) -> Result<Value, Fault> {
             ))
         }
     }
-    // These operations answer nothing: the app reads the new view.
-    Ok(Value::Null)
+    Ok(())
+}
+
+/// A wind-down ends this many minutes from now when the app names none.
+const WIND_DOWN_MINUTES: u64 = 30;
+
+fn ending(how: &HowToEnd, minutes: Option<u64>) -> Ending {
+    match how {
+        HowToEnd::LastTrack => Ending::LastTrack,
+        HowToEnd::Now => Ending::Now,
+        HowToEnd::WindDown => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let left = minutes.unwrap_or(WIND_DOWN_MINUTES).saturating_mul(60);
+            let until = now.as_micros() + u128::from(left) * 1_000_000;
+            Ending::WindDown {
+                until: u64::try_from(until).unwrap_or(u64::MAX),
+            }
+        }
+    }
 }
 
 fn read<T: DeserializeOwned>(request: Option<&str>) -> Result<T, Fault> {
@@ -238,6 +420,7 @@ impl From<Track> for Found {
             artists: track.artists,
             image: track.images.into_iter().next(),
             duration_ms: track.duration_ms,
+            explicit: track.explicit,
         }
     }
 }
@@ -250,6 +433,7 @@ impl From<Found> for Track {
             artists: found.artists,
             duration_ms: found.duration_ms,
             images: found.image.into_iter().collect(),
+            explicit: found.explicit,
         }
     }
 }

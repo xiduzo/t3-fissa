@@ -12,17 +12,16 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use fissa_core::{Action, Party, Roster, TrackId, TrackInfo, Vote};
+use fissa_core::{Action, Ending, HostAction, Party, Rules, TrackId, TrackInfo, Vote, NAME_LENGTH};
 use p2panda_core::{Hash, SigningKey, Topic, VerifyingKey};
 use p2panda_net::iroh_endpoint::IrohConfig;
-use serde::Serialize;
 use thiserror::Error;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
 use crate::node::{self, Config, Fissa, Node};
 use crate::player::{self, OnSpotify};
-use crate::spotify::{self, Spotify, Track};
+use crate::spotify::{self, Account, Device, Playlist, Spotify, Track};
 
 #[derive(Debug, Error)]
 pub enum AppError {
@@ -36,6 +35,22 @@ pub enum AppError {
     BadInvite,
     #[error("nothing is playing")]
     NothingPlaying,
+    #[error("only the host can do that")]
+    NotTheHost,
+    #[error("that track is not in the queue")]
+    NotQueued,
+    #[error("that track is already in the queue")]
+    AlreadyQueued,
+    #[error("the party is ending: no new tracks")]
+    Closing,
+    #[error("the host does not allow explicit tracks")]
+    Explicit,
+    /// `frees_at_ms` is when the member gets a spot back, in milliseconds
+    /// since 1970.
+    #[error("no spots left this hour")]
+    OutOfSpots { frees_at_ms: Option<u64> },
+    #[error("that is not a member of this party")]
+    NotAMember,
     #[error(transparent)]
     Node(#[from] node::Error),
     #[error(transparent)]
@@ -52,6 +67,13 @@ impl AppError {
             Self::NotSignedIn => "not-signed-in",
             Self::BadInvite => "bad-invite",
             Self::NothingPlaying => "nothing-playing",
+            Self::NotTheHost => "not-the-host",
+            Self::NotQueued => "not-queued",
+            Self::AlreadyQueued => "already-queued",
+            Self::Closing => "closing",
+            Self::Explicit => "explicit",
+            Self::OutOfSpots { .. } => "out-of-spots",
+            Self::NotAMember => "not-a-member",
             Self::Node(_) => "party-failed",
             Self::Spotify(spotify::Error::SignedOut) => "spotify-signed-out",
             Self::Spotify(_) => "spotify-failed",
@@ -123,88 +145,8 @@ impl Settings {
     }
 }
 
-/// A track with how to show it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Shown {
-    pub id: String,
-    pub name: String,
-    pub artists: Vec<String>,
-    pub image: Option<String>,
-    pub duration_ms: u32,
-}
-
-impl Shown {
-    fn of(party: &Party, track: &TrackId) -> Self {
-        // A track whose adds were all taken back has no info left.
-        party.info(track).map_or_else(
-            || Self {
-                id: track.0.clone(),
-                name: track.0.clone(),
-                artists: Vec::new(),
-                image: None,
-                duration_ms: 0,
-            },
-            |info| Self {
-                id: track.0.clone(),
-                name: info.name.clone(),
-                artists: info.artists.clone(),
-                image: info.image.clone(),
-                duration_ms: info.duration_ms,
-            },
-        )
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Waiting {
-    pub track: Shown,
-    pub added_by: String,
-    pub added_by_me: bool,
-    pub score: i64,
-    pub my_vote: Option<Vote>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Playing {
-    pub track: Shown,
-    /// The player's clock when it started, in milliseconds since 1970.
-    pub started_at_ms: u64,
-    pub duration_ms: u32,
-    pub skipped: bool,
-}
-
-/// Everything a screen shows.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is a separate fact a screen shows"
-)]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct View {
-    pub version: u64,
-    pub me: String,
-    pub signed_in: bool,
-    /// This device may become the player: its owner said so.
-    pub may_play: bool,
-    /// `None` when this device is not in a party. The rest is then empty.
-    pub invite: Option<String>,
-    pub is_host: bool,
-    pub points: i64,
-    /// The member whose Spotify plays the music.
-    pub player: Option<String>,
-    pub i_am_the_player: bool,
-    /// Why this device stopped playing, if it did. Needs the user.
-    pub player_stopped: Option<String>,
-    pub now_playing: Option<Playing>,
-    pub queue: Vec<Waiting>,
-}
-
 struct Joined {
     invite: Invite,
-    roster: Roster,
     fissa: Arc<Fissa>,
     player: Option<JoinHandle<()>>,
 }
@@ -236,6 +178,8 @@ pub struct App {
     local: Arc<AtomicU64>,
     /// Where the invite of the party this device is in is kept.
     party_file: Option<PathBuf>,
+    profile: Mutex<Option<Profile>>,
+    profile_file: Option<PathBuf>,
     // Last: the node's tasks run on it, so it has to outlive them.
     runtime: Runtime,
 }
@@ -272,7 +216,12 @@ impl App {
                 .as_ref()
                 .map(|folder| folder.join("fissa.sqlite")),
         };
-        let party_file = settings.data.map(|folder| folder.join("party"));
+        let party_file = settings.data.as_ref().map(|folder| folder.join("party"));
+        let profile_file = settings.data.map(|folder| folder.join("profile"));
+        let profile = profile_file
+            .as_ref()
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let node = runtime
             .block_on(Node::start(key.clone(), config))
             .map_err(|error| AppError::Start(error.to_string()))?;
@@ -285,6 +234,8 @@ impl App {
             stopped: Arc::default(),
             local: Arc::default(),
             party_file,
+            profile: Mutex::new(profile),
+            profile_file,
             runtime,
         };
         // Back into the party the device was in when the app last ran. A file
@@ -327,17 +278,45 @@ impl App {
         Ok(self.runtime.block_on(self.node.know(peer, at))?)
     }
 
-    /// Starts a party with this device as its owner.
+    /// Says how this member is shown, here and in every party from now on.
+    ///
+    /// # Errors
+    ///
+    /// When the party this device is in could not store it.
+    pub fn set_profile(&self, name: &str, image: Option<String>) -> Result<(), AppError> {
+        let profile = Profile {
+            name: name.trim().chars().take(NAME_LENGTH).collect(),
+            image,
+        };
+        if let (Some(file), Ok(json)) = (&self.profile_file, serde_json::to_vec(&profile)) {
+            // Best effort: without the file the app asks again next time.
+            let _ = std::fs::write(file, json);
+        }
+        *locked(&self.profile) = Some(profile);
+        self.changed();
+        match self.fissa() {
+            Ok(fissa) => self.hello(&fissa),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Starts a party with this device as its host, and names it if asked.
     ///
     /// # Errors
     ///
     /// When the party cannot be started.
-    pub fn host(&self) -> Result<Invite, AppError> {
+    pub fn host(&self, name: Option<&str>) -> Result<Invite, AppError> {
         let invite = Invite {
             topic: Topic::random(),
             owner: self.me(),
         };
         self.join(&invite)?;
+        if let Some(name) = name {
+            self.set_rules(Rules {
+                name: name.trim().chars().take(NAME_LENGTH).collect(),
+                ..Rules::default()
+            })?;
+        }
         Ok(invite)
     }
 
@@ -347,16 +326,15 @@ impl App {
     ///
     /// When the party cannot be joined.
     pub fn join(&self, invite: &Invite) -> Result<(), AppError> {
-        let roster = Roster::new(invite.owner);
         let fissa = self
             .runtime
-            .block_on(self.node.join(invite.topic, roster.clone()))?;
+            .block_on(self.node.join(invite.topic, invite.owner))?;
+        let fissa = Arc::new(fissa);
         let mut joined = locked(&self.joined);
         self.retire(joined.take());
         *joined = Some(Joined {
             invite: invite.clone(),
-            roster,
-            fissa: Arc::new(fissa),
+            fissa: Arc::clone(&fissa),
             player: None,
         });
         self.play(joined.as_mut());
@@ -366,11 +344,45 @@ impl App {
             let _ = std::fs::write(file, invite.to_string());
         }
         self.changed();
-        Ok(())
+        self.hello(&fissa)
     }
 
-    pub fn leave(&self) {
+    /// Says hello to the party, unless it already knows this member as they
+    /// are shown now.
+    fn hello(&self, fissa: &Fissa) -> Result<(), AppError> {
+        let profile = locked(&self.profile).clone().unwrap_or(Profile {
+            name: String::new(),
+            image: None,
+        });
+        let known = fissa.party().member(&self.me()).is_some_and(|member| {
+            member.here && member.name == profile.name && member.image == profile.image
+        });
+        if known {
+            return Ok(());
+        }
+        self.act(
+            fissa,
+            Action::Hello {
+                name: profile.name,
+                image: profile.image,
+            },
+        )
+    }
+
+    /// Leaves the party. With `keep_tracks` false, the tracks this member
+    /// added leave the queue too.
+    pub fn leave(&self, keep_tracks: bool) {
         let left = locked(&self.joined).take();
+        if let Some(left) = &left {
+            // Best effort: a device that is cut off leaves without a word.
+            if self.act(&left.fissa, Action::Leave { keep_tracks }).is_ok() {
+                // Dropping the party stops its sync. Give the goodbye a
+                // moment to reach the devices that are connected.
+                self.runtime.block_on(async {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                });
+            }
+        }
         self.retire(left);
         if let Some(file) = &self.party_file {
             let _ = std::fs::remove_file(file);
@@ -388,12 +400,66 @@ impl App {
         if let Some(play) = play {
             self.may_play.store(play, Ordering::Relaxed);
         }
-        *locked(&self.sign_in) = Some(SignIn {
+        let mut sign_in = locked(&self.sign_in);
+        // A refreshed token keeps the speaker that was chosen.
+        let device = device.or_else(|| sign_in.as_ref().and_then(|was| was.device.clone()));
+        *sign_in = Some(SignIn {
             spotify: Spotify::new(access_token),
             device,
         });
+        drop(sign_in);
         self.play(locked(&self.joined).as_mut());
         self.changed();
+    }
+
+    /// Signs this device out of Spotify. It stops being a player.
+    pub fn sign_out(&self) {
+        *locked(&self.sign_in) = None;
+        self.may_play.store(false, Ordering::Relaxed);
+        self.play(locked(&self.joined).as_mut());
+        self.changed();
+    }
+
+    fn spotify(&self) -> Result<Spotify, AppError> {
+        locked(&self.sign_in)
+            .as_ref()
+            .map(|sign_in| sign_in.spotify.clone())
+            .ok_or(AppError::NotSignedIn)
+    }
+
+    /// Who is signed in to Spotify on this device.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`], or what Spotify answered.
+    pub fn account(&self) -> Result<Account, AppError> {
+        Ok(self.runtime.block_on(self.spotify()?.me())?)
+    }
+
+    /// The speakers this device's Spotify account can play on.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`], or what Spotify answered.
+    pub fn devices(&self) -> Result<Vec<Device>, AppError> {
+        Ok(self.runtime.block_on(self.spotify()?.devices())?)
+    }
+
+    /// Makes this device a player, on the chosen speaker. `None` plays on
+    /// whichever speaker Spotify has active.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`].
+    pub fn play_on(&self, device: Option<String>) -> Result<(), AppError> {
+        locked(&self.sign_in)
+            .as_mut()
+            .ok_or(AppError::NotSignedIn)?
+            .device = device;
+        self.may_play.store(true, Ordering::Relaxed);
+        self.play(locked(&self.joined).as_mut());
+        self.changed();
+        Ok(())
     }
 
     /// Searches Spotify for tracks.
@@ -402,32 +468,119 @@ impl App {
     ///
     /// [`AppError::NotSignedIn`], or what Spotify answered.
     pub fn search(&self, query: &str) -> Result<Vec<Track>, AppError> {
-        let spotify = locked(&self.sign_in)
-            .as_ref()
-            .map(|sign_in| sign_in.spotify.clone())
-            .ok_or(AppError::NotSignedIn)?;
-        Ok(self.runtime.block_on(spotify.search(query))?)
+        Ok(self.runtime.block_on(self.spotify()?.search(query))?)
+    }
+
+    /// Tracks this member plays a lot, for when they have nothing in mind.
+    /// What already waits in the queue is left out.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`], or what Spotify answered.
+    pub fn suggestions(&self) -> Result<Vec<Track>, AppError> {
+        let mut tracks = self.runtime.block_on(self.spotify()?.top_tracks())?;
+        if let Ok(fissa) = self.fissa() {
+            let party = fissa.party();
+            tracks.retain(|track| !party.queue.iter().any(|queued| queued.track == track.id));
+        }
+        Ok(tracks)
+    }
+
+    /// This member's Spotify playlists.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`], or what Spotify answered.
+    pub fn playlists(&self) -> Result<Vec<Playlist>, AppError> {
+        Ok(self.runtime.block_on(self.spotify()?.playlists())?)
+    }
+
+    /// Adds the tracks of a playlist, as far as the rules let this member.
+    /// Says how many were added.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotSignedIn`], [`AppError::NotInAParty`], or what Spotify
+    /// answered.
+    pub fn add_playlist(&self, playlist: &str) -> Result<usize, AppError> {
+        self.fissa()?;
+        let tracks = self
+            .runtime
+            .block_on(self.spotify()?.playlist_tracks(playlist))?;
+        let mut added = 0;
+        for track in tracks {
+            match self.add(track) {
+                Ok(()) => added += 1,
+                Err(AppError::AlreadyQueued | AppError::Explicit) => {}
+                Err(AppError::OutOfSpots { .. } | AppError::Closing) => break,
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(added)
     }
 
     /// Adds a track to the queue.
     ///
     /// # Errors
     ///
-    /// [`AppError::NotInAParty`], or the party could not store it.
+    /// [`AppError::NotInAParty`]; the rules say no ([`AppError::Closing`],
+    /// [`AppError::Explicit`], [`AppError::OutOfSpots`]); the track already
+    /// waits ([`AppError::AlreadyQueued`]); or the party could not store it.
     pub fn add(&self, track: Track) -> Result<(), AppError> {
         let fissa = self.fissa()?;
+        let party = fissa.party();
+        let me = self.me();
+        if party.ending.is_some() {
+            return Err(AppError::Closing);
+        }
+        if track.explicit && !party.rules.explicit {
+            return Err(AppError::Explicit);
+        }
+        if party.queue.iter().any(|queued| queued.track == track.id) {
+            return Err(AppError::AlreadyQueued);
+        }
+        // The host fills the queue when the party starts.
+        let spots = party.spots(&me, node::now());
+        if party.host.member != me && spots.limit > 0 && spots.used >= spots.limit {
+            return Err(AppError::OutOfSpots {
+                frees_at_ms: spots.frees_at.map(|at| at / 1_000),
+            });
+        }
         let id = track.id;
         let action = Action::AddTrack {
-            round: fissa.party().round(&id),
+            round: party.round(&id),
             track: id,
             info: TrackInfo {
                 name: track.name,
                 artists: track.artists,
                 image: track.images.into_iter().next(),
                 duration_ms: track.duration_ms,
+                explicit: track.explicit,
             },
         };
         self.act(&fissa, action)
+    }
+
+    /// Takes a waiting track out of the queue: one's own, or as the host
+    /// anyone's.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotQueued`], [`AppError::NotTheHost`] for someone else's
+    /// track, or [`AppError::NotInAParty`].
+    pub fn take_back(&self, track: &str) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        let party = fissa.party();
+        let queued = party
+            .queue
+            .iter()
+            .find(|queued| queued.track.0 == track)
+            .ok_or(AppError::NotQueued)?;
+        if queued.added_by == self.me() {
+            self.act(&fissa, Action::RemoveTrack { add: queued.add })
+        } else {
+            self.as_host(&fissa, HostAction::RemoveTrack { add: queued.add })
+        }
     }
 
     /// Votes on a queued track.
@@ -446,11 +599,12 @@ impl App {
         self.act(&fissa, action)
     }
 
-    /// Skips what is playing. Counts only from a host.
+    /// Skips what is playing.
     ///
     /// # Errors
     ///
-    /// [`AppError::NothingPlaying`] or [`AppError::NotInAParty`].
+    /// [`AppError::NothingPlaying`], [`AppError::NotTheHost`] or
+    /// [`AppError::NotInAParty`].
     pub fn skip(&self) -> Result<(), AppError> {
         let fissa = self.fissa()?;
         let play = fissa
@@ -458,7 +612,62 @@ impl App {
             .now_playing()
             .map(|play| play.id)
             .ok_or(AppError::NothingPlaying)?;
-        self.act(&fissa, Action::Skip { play })
+        self.as_host(&fissa, HostAction::Skip { play })
+    }
+
+    /// Sets the rules of the party, its name included.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotTheHost`] or [`AppError::NotInAParty`].
+    pub fn set_rules(&self, rules: Rules) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        self.as_host(&fissa, HostAction::SetRules(rules))
+    }
+
+    /// Makes another member the host.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotAMember`], [`AppError::NotTheHost`] or
+    /// [`AppError::NotInAParty`].
+    pub fn hand_over(&self, to: &str) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        let to = member(&fissa.party(), to)?;
+        self.as_host(&fissa, HostAction::HandOver { to })
+    }
+
+    /// Removes a member from the party. Their tracks and votes go with them.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotAMember`], [`AppError::NotTheHost`] or
+    /// [`AppError::NotInAParty`].
+    pub fn remove(&self, who: &str) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        let member = member(&fissa.party(), who)?;
+        self.as_host(&fissa, HostAction::Remove { member })
+    }
+
+    /// Starts the end of the party, or with `None` calls it off.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NotTheHost`] or [`AppError::NotInAParty`].
+    pub fn end(&self, how: Option<Ending>) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        self.as_host(&fissa, HostAction::End { how })
+    }
+
+    /// Does something only the host may do, under the term this member
+    /// holds.
+    fn as_host(&self, fissa: &Fissa, does: HostAction) -> Result<(), AppError> {
+        let host = fissa.party().host;
+        if host.member != self.me() {
+            return Err(AppError::NotTheHost);
+        }
+        let term = host.term;
+        self.act(fissa, Action::Host { term, does })
     }
 
     /// Moves whenever [`App::view`] may show something new.
@@ -473,60 +682,20 @@ impl App {
     #[must_use]
     pub fn view(&self) -> View {
         let me = self.me();
-        let version = self.version();
-        let signed_in = locked(&self.sign_in).is_some();
-        let may_play = self.may_play.load(Ordering::Relaxed);
-        let player_stopped = locked(&self.stopped).clone();
-        let joined = locked(&self.joined);
-        let Some(joined) = joined.as_ref() else {
-            return View {
-                version,
-                me: me.to_hex(),
-                signed_in,
-                may_play,
-                invite: None,
-                is_host: false,
-                points: 0,
-                player: None,
-                i_am_the_player: false,
-                player_stopped,
-                now_playing: None,
-                queue: Vec::new(),
-            };
-        };
-        let party = joined.fissa.party();
-        View {
-            version,
+        let outside = View {
+            version: self.version(),
             me: me.to_hex(),
-            signed_in,
-            may_play,
-            invite: Some(joined.invite.to_string()),
-            is_host: joined.roster.is_host(&me),
-            points: party.balance(&me),
-            player: party.player.as_ref().map(|player| player.member.to_hex()),
-            i_am_the_player: party
-                .player
-                .as_ref()
-                .is_some_and(|player| player.member == me),
-            player_stopped,
-            now_playing: party.now_playing().map(|play| Playing {
-                track: Shown::of(&party, &play.track),
-                started_at_ms: play.started_at / 1_000,
-                duration_ms: play.duration_ms,
-                skipped: play.skipped,
-            }),
-            queue: party
-                .queue
-                .iter()
-                .map(|queued| Waiting {
-                    track: Shown::of(&party, &queued.track),
-                    added_by: queued.added_by.to_hex(),
-                    added_by_me: queued.added_by == me,
-                    score: queued.score,
-                    my_vote: party.vote(&me, &queued.track),
-                })
-                .collect(),
-        }
+            profile: locked(&self.profile).clone(),
+            signed_in: locked(&self.sign_in).is_some(),
+            may_play: self.may_play.load(Ordering::Relaxed),
+            player_stopped: locked(&self.stopped).clone(),
+            ..View::default()
+        };
+        let (party, invite) = match locked(&self.joined).as_ref() {
+            Some(joined) => (joined.fissa.party(), joined.invite.to_string()),
+            None => return outside,
+        };
+        view::inside(outside, invite, &party, &me, node::now())
     }
 
     fn fissa(&self) -> Result<Arc<Fissa>, AppError> {
@@ -585,5 +754,20 @@ impl App {
     }
 }
 
+/// Reads a member's id as the app sends it, and checks they said hello.
+fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
+    let key: VerifyingKey = id.parse().map_err(|_| AppError::NotAMember)?;
+    party
+        .member(&key)
+        .map(|member| member.key)
+        .ok_or(AppError::NotAMember)
+}
+
 #[cfg(test)]
 mod tests;
+mod view;
+
+pub use view::{
+    EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Recap, RulesView,
+    Shown, SpotsView, View, Waiting, Won,
+};

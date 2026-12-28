@@ -24,6 +24,7 @@ fn song(id: &str) -> Track {
         artists: vec!["Someone".to_owned()],
         duration_ms: 180_000,
         images: vec!["https://i.scdn.co/image/large".to_owned()],
+        explicit: false,
     }
 }
 
@@ -83,7 +84,7 @@ fn outside_a_party_there_is_nothing_to_do() {
 #[test]
 fn a_host_sees_what_they_add_and_how_they_voted() {
     let (app, _) = app();
-    let invite = app.host().expect("the party starts");
+    let invite = app.host(None).expect("the party starts");
     let before = app.version();
 
     app.add(song("a")).expect("a track is added");
@@ -110,7 +111,7 @@ fn a_host_sees_what_they_add_and_how_they_voted() {
 fn a_guest_joins_by_invite_and_their_vote_reaches_the_host() {
     let (host, host_at) = app();
     let (guest, guest_at) = app();
-    let invite = host.host().expect("the party starts");
+    let invite = host.host(None).expect("the party starts");
     host.add(song("a")).expect("a track is added");
     host.know(guest.me(), [guest_at])
         .expect("the address is known");
@@ -140,7 +141,7 @@ fn a_guest_joins_by_invite_and_their_vote_reaches_the_host() {
 #[test]
 fn the_view_is_what_the_app_reads() {
     let (app, _) = app();
-    app.host().expect("the party starts");
+    app.host(None).expect("the party starts");
     app.add(song("a")).expect("a track is added");
 
     let json = serde_json::to_value(app.view()).expect("a view is JSON");
@@ -157,13 +158,13 @@ fn the_version_never_goes_back() {
     let (app, _) = app();
     let mut seen = vec![app.version()];
 
-    app.host().expect("the party starts");
+    app.host(None).expect("the party starts");
     seen.push(app.version());
     app.add(song("a")).expect("a track is added");
     seen.push(app.version());
-    app.leave();
+    app.leave(true);
     seen.push(app.version());
-    app.host().expect("another party starts");
+    app.host(None).expect("another party starts");
     seen.push(app.version());
 
     assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
@@ -172,7 +173,7 @@ fn the_version_never_goes_back() {
 #[test]
 fn signing_in_to_search_does_not_make_a_device_the_player() {
     let (app, _) = app();
-    app.host().expect("the party starts");
+    app.host(None).expect("the party starts");
 
     app.sign_in("a-token", None, None);
     let view = app.view();
@@ -203,7 +204,7 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
 
     let (secret, before) = {
         let app = start(None);
-        app.host().expect("the party starts");
+        app.host(None).expect("the party starts");
         app.add(song("a")).expect("a track is added");
         (app.secret(), app.view())
     };
@@ -212,14 +213,245 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
     let after = app.view();
     assert_eq!(after.me, before.me);
     assert_eq!(after.invite, before.invite, "back in the party");
-    assert_eq!(after.queue, before.queue);
+    assert_eq!(after.queue[0].track, before.queue[0].track);
     app.vote("a", Vote::Up).expect("the device can still act");
 
-    app.leave();
+    app.leave(true);
     drop(app);
     assert_eq!(
         start(Some(secret)).view().invite,
         None,
         "leaving is remembered too"
+    );
+}
+
+/// A host and a guest in one party, who know where the other is.
+fn host_and_guest() -> (App, App) {
+    let (host, host_at) = app();
+    let (guest, guest_at) = app();
+    host.set_profile("Mila", None).expect("a name is kept");
+    guest
+        .set_profile("Noor", Some("https://i.scdn.co/image/noor".to_owned()))
+        .expect("a name is kept");
+    let invite = host.host(Some("Mila's kitchen")).expect("the party starts");
+    host.know(guest.me(), [guest_at])
+        .expect("the address is known");
+    guest
+        .know(host.me(), [host_at])
+        .expect("the address is known");
+    guest.join(&invite).expect("the guest joins");
+    eventually(&host, "the host sees the guest", |view| {
+        view.members.len() == 2
+    });
+    eventually(&guest, "the guest sees the party's name", |view| {
+        view.name == "Mila's kitchen" && view.members.len() == 2
+    });
+    (host, guest)
+}
+
+#[test]
+fn everyone_sees_who_is_here_and_who_hosts() {
+    let (host, guest) = host_and_guest();
+
+    let view = guest.view();
+
+    assert_eq!(view.name, "Mila's kitchen");
+    let host_shown = view.host.expect("a party has a host");
+    assert_eq!(
+        (host_shown.name.as_str(), host_shown.is_me),
+        ("Mila", false)
+    );
+    let names: Vec<&str> = view
+        .members
+        .iter()
+        .map(|person| person.name.as_str())
+        .collect();
+    assert_eq!(names, ["Mila", "Noor"]);
+    let me = &view.members[1];
+    assert!(me.is_me && me.here && !me.is_host);
+    assert_eq!(me.image.as_deref(), Some("https://i.scdn.co/image/noor"));
+    assert_eq!(
+        view.profile.map(|profile| profile.name),
+        Some("Noor".to_owned())
+    );
+    assert!(host.view().is_host);
+}
+
+#[test]
+fn a_track_says_who_added_it_and_when_it_starts() {
+    let (host, guest) = host_and_guest();
+    guest.add(song("a")).expect("a track is added");
+    guest.add(song("b")).expect("a track is added");
+
+    let view = eventually(&host, "the host sees both tracks", |view| {
+        view.queue.len() == 2
+    });
+
+    assert_eq!(view.queue[0].added_by_name, "Noor");
+    assert!(!view.queue[0].added_by_me);
+    assert_eq!(
+        view.queue[1].starts_at_ms - view.queue[0].starts_at_ms,
+        180_000,
+        "the second starts when the first is over"
+    );
+    assert_eq!(view.members[1].tracks, 2);
+}
+
+#[test]
+fn only_the_host_sets_the_rules_and_the_rules_bind_the_guests() {
+    let (host, guest) = host_and_guest();
+    let rules = |spots_per_hour| Rules {
+        name: "Balcony".to_owned(),
+        spots_per_hour,
+        ..Rules::default()
+    };
+    assert!(matches!(
+        guest.set_rules(rules(9)),
+        Err(AppError::NotTheHost)
+    ));
+    assert!(matches!(guest.skip(), Err(AppError::NothingPlaying)));
+    assert!(matches!(
+        guest.end(Some(Ending::Now)),
+        Err(AppError::NotTheHost)
+    ));
+
+    host.set_rules(rules(1)).expect("the host sets the rules");
+    eventually(&guest, "the guest sees the rules", |view| {
+        view.rules
+            .as_ref()
+            .is_some_and(|rules| rules.spots_per_hour == 1)
+    });
+
+    guest.add(song("a")).expect("the first spot");
+    let refused = guest.add(song("b"));
+    assert!(
+        matches!(
+            refused,
+            Err(AppError::OutOfSpots {
+                frees_at_ms: Some(_)
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(guest.view().spots.used, 1);
+    assert!(matches!(guest.add(song("a")), Err(AppError::AlreadyQueued)));
+    let explicit = Track {
+        explicit: true,
+        ..song("c")
+    };
+    assert!(matches!(host.add(explicit), Err(AppError::Explicit)));
+    host.add(song("d")).expect("a track is added");
+    host.add(song("e"))
+        .expect("the host fills the queue past the limit");
+}
+
+#[test]
+fn a_track_is_taken_back_by_whoever_added_it_or_by_the_host() {
+    let (host, guest) = host_and_guest();
+    guest.add(song("mine")).expect("a track is added");
+    guest.add(song("other")).expect("a track is added");
+    host.add(song("hosts")).expect("a track is added");
+    eventually(&host, "the host sees the tracks", |view| {
+        view.queue.len() == 3
+    });
+    eventually(&guest, "the guest sees the tracks", |view| {
+        view.queue.len() == 3
+    });
+
+    assert!(matches!(
+        guest.take_back("hosts"),
+        Err(AppError::NotTheHost)
+    ));
+    assert!(matches!(guest.take_back("gone"), Err(AppError::NotQueued)));
+    guest.take_back("mine").expect("their own track");
+    host.take_back("other").expect("the host may");
+
+    let view = eventually(&guest, "one track is left", |view| view.queue.len() == 1);
+    assert_eq!(view.queue[0].track.id, "hosts");
+}
+
+#[test]
+fn the_host_hands_the_party_over() {
+    let (host, guest) = host_and_guest();
+    assert!(matches!(
+        host.hand_over("nobody"),
+        Err(AppError::NotAMember)
+    ));
+
+    host.hand_over(&guest.me().to_hex()).expect("handed over");
+
+    let view = eventually(&guest, "the guest is the host", |view| view.is_host);
+    assert_eq!(
+        view.handed_over.map(|hand_over| hand_over.by_name),
+        Some("Mila".to_owned())
+    );
+    assert!(!host.view().is_host);
+    assert!(matches!(
+        host.end(Some(Ending::Now)),
+        Err(AppError::NotTheHost)
+    ));
+    guest.end(Some(Ending::Now)).expect("the new host ends it");
+    let view = eventually(&host, "the party is over", |view| view.over);
+    assert_eq!(view.ending, Some(EndingView::Now));
+    assert!(matches!(host.add(song("late")), Err(AppError::Closing)));
+}
+
+#[test]
+fn a_removed_guest_and_their_tracks_are_gone() {
+    let (host, guest) = host_and_guest();
+    guest.add(song("a")).expect("a track is added");
+    eventually(&host, "the host sees the track", |view| {
+        view.queue.len() == 1
+    });
+
+    host.remove(&guest.me().to_hex()).expect("removed");
+
+    let view = host.view();
+    assert_eq!(view.queue, []);
+    assert_eq!(view.members.len(), 1);
+}
+
+#[test]
+fn a_guest_who_goes_home_says_so() {
+    let (host, guest) = host_and_guest();
+    guest.add(song("a")).expect("a track is added");
+    eventually(&host, "the host sees the track", |view| {
+        view.queue.len() == 1
+    });
+
+    guest.leave(false);
+
+    let view = eventually(&host, "the host sees them go", |view| {
+        view.members.iter().any(|person| !person.here)
+    });
+    assert_eq!(view.queue, [], "their tracks went with them");
+    assert_eq!(view.recap.people, 2, "they were still at the party");
+}
+
+#[test]
+fn a_name_is_kept_across_a_restart() {
+    let folder = Folder::new();
+    let start = || {
+        let (config, _) = on_this_machine();
+        App::start(Settings {
+            secret: None,
+            network_id: config.network_id,
+            bind: config.bind,
+            mdns: config.mdns,
+            data: Some(folder.0.clone()),
+        })
+        .expect("the app starts")
+    };
+
+    start()
+        .set_profile("  Sander  ", None)
+        .expect("a name is kept");
+
+    assert_eq!(
+        start().view().profile,
+        Some(Profile {
+            name: "Sander".to_owned(),
+            image: None
+        })
     );
 }
