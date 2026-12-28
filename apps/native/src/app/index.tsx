@@ -1,4 +1,4 @@
-import { Redirect, router } from "expo-router";
+import { type Href, Redirect, router } from "expo-router";
 import * as fissa from "fissa-node";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -22,7 +22,22 @@ import { signIn } from "@/lib/spotify";
 import { font, space } from "@/lib/theme";
 
 /** Home: the fissas in the room, and a way to start one. */
-export default function Home() {
+/**
+ * A screen to open at launch while developing, where a simulator cannot be
+ * tapped: `EXPO_PUBLIC_OPEN=/gallery bunx expo start`.
+ */
+const open = __DEV__ ? process.env.EXPO_PUBLIC_OPEN : undefined;
+let opened = false;
+
+export default function Start() {
+  if (open !== undefined && open !== "" && !opened) {
+    opened = true;
+    return <Redirect href={open as Href} />;
+  }
+  return <Home />;
+}
+
+function Home() {
   const party = useParty();
   const welcomed = useWelcomed();
   const [problem, setProblem] = useState<string | null>(null);

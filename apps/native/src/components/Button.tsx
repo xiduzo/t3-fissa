@@ -2,28 +2,11 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { type Colors, radius, space, type, useColors } from "@/lib/theme";
 
-import { Icon, type IconName } from "./Icon";
+import type { ButtonProps as Props } from "./Button.types";
+import { Icon } from "./Icon";
 import { useOnLight } from "./Surface";
 import { Text } from "./Text";
 
-interface Props {
-  title: string;
-  onPress: () => void;
-  /**
-   * `primary`: the one main action, a filled pill. `outline`: a second
-   * choice of equal weight. `quiet`: a soft filled pill. `ghost`: text only.
-   */
-  kind?: "primary" | "outline" | "quiet" | "ghost";
-  /** `large` fills the width. `small` is as wide as its text. */
-  size?: "large" | "small";
-  /** `problem` is for a destructive or urgent action. */
-  tone?: "accent" | "problem";
-  icon?: IconName;
-  busy?: boolean;
-  disabled?: boolean;
-  /** What it does, for a screen reader, when the title alone does not say: "Add Levitating". */
-  label?: string;
-}
 
 function paint(color: Colors, kind: NonNullable<Props["kind"]>, tone: "accent" | "problem", onLight: boolean) {
   const main = tone === "problem" ? color.problem : onLight ? color.onLight : color.accent;
@@ -41,6 +24,7 @@ function paint(color: Colors, kind: NonNullable<Props["kind"]>, tone: "accent" |
   }
 }
 
+/** The button where there is no native one: the web. */
 export function Button({
   title,
   onPress,

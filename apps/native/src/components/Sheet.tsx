@@ -1,15 +1,15 @@
-import { type ReactNode, useEffect, useRef } from "react";
-import { Animated, KeyboardAvoidingView, Modal, Pressable, StyleSheet } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomSheet } from "@expo/ui";
+import type { ReactNode } from "react";
+import { StyleSheet, View } from "react-native";
 
-import { radius, space, useColors, WIDE } from "@/lib/theme";
+import { space, useColors } from "@/lib/theme";
 
 import { OnLight } from "./Surface";
 import { Text } from "./Text";
 
 interface Props {
   visible: boolean;
-  /** Called when the member taps outside the sheet or presses back. */
+  /** Called when the member swipes the sheet down, taps outside it or presses back. */
   onClose: () => void;
   title?: string;
   /** A line under the title. */
@@ -22,58 +22,29 @@ interface Props {
   tone?: "light" | "dark";
 }
 
-/** A panel that slides up from the bottom, over a dimmed screen. */
+/** The platform's bottom sheet, as tall as what is in it. */
 export function Sheet({ visible, onClose, title, body, children, tone = "light" }: Props) {
   const color = useColors();
-  const inset = useSafeAreaInsets();
-  const slide = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    if (visible) {
-      slide.setValue(0);
-      Animated.timing(slide, { toValue: 1, duration: 220, useNativeDriver: true }).start();
-    }
-  }, [visible, slide]);
-
   const light = tone === "light";
-  const panel = (
-    <Animated.View
-      accessibilityViewIsModal
-      style={[
-        styles.panel,
-        {
-          backgroundColor: light ? color.light : color.bar,
-          paddingBottom: Math.max(inset.bottom, space.s) + space.l,
-          transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [320, 0] }) }],
-        },
-      ]}
-    >
+  const content = (
+    <View style={styles.content}>
       {title !== undefined && <Text variant="display">{title}</Text>}
       {body !== undefined && <Text tone="muted">{body}</Text>}
       {children}
-    </Animated.View>
+    </View>
   );
-
   return (
-    <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={visible}>
-      {/* A sheet with a text field stays above the keyboard. */}
-      <KeyboardAvoidingView behavior="padding" style={[styles.fill, { backgroundColor: color.scrim }]}>
-        <Pressable accessibilityLabel="Close" accessibilityRole="button" onPress={onClose} style={styles.fill} />
-        {light ? <OnLight>{panel}</OnLight> : panel}
-      </KeyboardAvoidingView>
-    </Modal>
+    <BottomSheet
+      containerColor={light ? color.light : color.bar}
+      contentPadding={{ top: space.m, bottom: space.l, left: space.l, right: space.l }}
+      isPresented={visible}
+      onDismiss={onClose}
+    >
+      {light ? <OnLight>{content}</OnLight> : content}
+    </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
-  panel: {
-    width: "100%",
-    maxWidth: WIDE,
-    alignSelf: "center",
-    borderTopLeftRadius: radius.sheet,
-    borderTopRightRadius: radius.sheet,
-    paddingTop: 28,
-    paddingHorizontal: space.l,
-    gap: 18,
-  },
+  content: { gap: 18 },
 });

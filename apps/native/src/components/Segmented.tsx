@@ -1,48 +1,34 @@
-import { Pressable, ScrollView, StyleSheet } from "react-native";
+import { SegmentedControl } from "@expo/ui/community/segmented-control";
 
 import { useColors } from "@/lib/theme";
-
-import { Text } from "./Text";
 
 interface Props<Key extends string> {
   options: readonly { key: Key; label: string }[];
   value: Key;
   onChange: (key: Key) => void;
+  /** What is chosen, for a screen reader: "Where the songs come from". */
+  label?: string;
 }
 
-/** A row of chips of which one is chosen: "For this room / Your playlists / Recent". */
-export function Segmented<Key extends string>({ options, value, onChange }: Props<Key>) {
+/** The platform's segmented control: "For this room / Your playlists". */
+export function Segmented<Key extends string>({ options, value, onChange, label }: Props<Key>) {
   const color = useColors();
   return (
-    <ScrollView
-      accessibilityRole="tablist"
-      contentContainerStyle={styles.chips}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.scroll}
-    >
-      {options.map((option) => {
-        const chosen = option.key === value;
-        return (
-          <Pressable
-            accessibilityRole="tab"
-            accessibilityState={{ selected: chosen }}
-            key={option.key}
-            onPress={() => onChange(option.key)}
-            style={[styles.chip, { backgroundColor: chosen ? color.light : "#FFFFFF12" }]}
-          >
-            <Text variant="strong" style={{ fontSize: 13, lineHeight: 16, color: chosen ? color.onLight : color.text }}>
-              {option.label}
-            </Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <SegmentedControl
+      accessibilityLabel={label}
+      appearance="dark"
+      onChange={(event) => {
+        const chosen = options[event.nativeEvent.selectedSegmentIndex];
+        if (chosen !== undefined) {
+          onChange(chosen.key);
+        }
+      }}
+      selectedIndex={Math.max(
+        0,
+        options.findIndex((option) => option.key === value),
+      )}
+      tintColor={color.accent}
+      values={options.map((option) => option.label)}
+    />
   );
 }
-
-const styles = StyleSheet.create({
-  scroll: { flexGrow: 0 },
-  chips: { gap: 8 },
-  chip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
-});

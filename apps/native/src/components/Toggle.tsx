@@ -1,8 +1,6 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Switch } from "@expo/ui";
 
-import { useColors } from "@/lib/theme";
-
-import { useOnLight } from "./Surface";
+import { Native } from "./Native";
 
 interface Props {
   value: boolean;
@@ -12,35 +10,11 @@ interface Props {
   disabled?: boolean;
 }
 
-/** An on/off switch. */
+/** The platform's on/off switch. */
 export function Toggle({ value, onChange, label, disabled = false }: Props) {
-  const color = useColors();
-  const onLight = useOnLight();
-  const track = onLight
-    ? value
-      ? color.onLight
-      : `${color.onLight}30`
-    : value
-      ? color.accent
-      : "#FFFFFF24";
-  const knob = onLight && value ? color.light : "#FFFFFF";
   return (
-    <Pressable
-      accessibilityLabel={label}
-      accessibilityRole="switch"
-      accessibilityState={{ checked: value, disabled }}
-      disabled={disabled}
-      hitSlop={8}
-      onPress={() => onChange(!value)}
-      style={[styles.track, { backgroundColor: track, alignItems: value ? "flex-end" : "flex-start" }, disabled && styles.dim]}
-    >
-      <View style={[styles.knob, { backgroundColor: knob }]} />
-    </Pressable>
+    <Native label={label}>
+      <Switch disabled={disabled} onValueChange={onChange} value={value} />
+    </Native>
   );
 }
-
-const styles = StyleSheet.create({
-  track: { width: 48, height: 28, borderRadius: 14, padding: 3, justifyContent: "center" },
-  knob: { width: 22, height: 22, borderRadius: 11 },
-  dim: { opacity: 0.5 },
-});
