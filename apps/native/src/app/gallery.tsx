@@ -58,6 +58,9 @@ function waiting(name: string, artist: string, score: number, myVote: Waiting["m
     score,
     myVote,
     startsAtMs: Date.now() + 5 * 60_000,
+    boost: 0,
+    tags: [],
+    shieldedUntilMs: null,
   };
 }
 
