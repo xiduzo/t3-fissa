@@ -3,6 +3,13 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::node::tests::{on_this_machine, Folder};
 
+/// Beacons fast enough for a test to wait for a party to appear and to be
+/// forgotten.
+pub(super) const QUICK: Timing = Timing {
+    every: Duration::from_millis(100),
+    forget_after: Duration::from_millis(1_500),
+};
+
 /// An app on this machine, and where to reach it.
 pub(super) fn app() -> (App, SocketAddr) {
     let (config, address) = on_this_machine();
@@ -12,6 +19,7 @@ pub(super) fn app() -> (App, SocketAddr) {
         bind: config.bind,
         mdns: config.mdns,
         data: None,
+        nearby: QUICK,
     })
     .expect("the app starts");
     (app, address)
@@ -198,6 +206,7 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
             bind: config.bind,
             mdns: config.mdns,
             data: Some(folder.0.clone()),
+            nearby: QUICK,
         })
         .expect("the app starts")
     };
@@ -439,6 +448,7 @@ fn a_name_is_kept_across_a_restart() {
             bind: config.bind,
             mdns: config.mdns,
             data: Some(folder.0.clone()),
+            nearby: QUICK,
         })
         .expect("the app starts")
     };

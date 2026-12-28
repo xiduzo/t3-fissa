@@ -4,10 +4,15 @@
 //! ```sh
 //! cargo run --example party -- host "Mila's kitchen"
 //! cargo run --example party -- join fissa1-…
+//! cargo run --example party
 //! ```
 //!
+//! With no arguments it joins nothing and lists the parties it hears on the
+//! network, as the app's home screen does.
+//!
 //! Then type commands: `name <name>`, `add <id> <name>`, `up <id>`, `down
-//! <id>`, `clear <id>`, `take <id>`, `skip`, `host <number>` (hand over to a
+//! <id>`, `clear <id>`, `take <id>`, `join <number>` (a nearby party, by its
+//! number in the list), `skip`, `host <number>` (hand over to a
 //! member, by their number in the list), `remove <number>`, `end`, `quit`.
 //! Points are spent with `boost <id>`, `cut <id>`, `duel <id>`, `shield <id>`
 //! and `spot`, and `pick <id>` votes in the duel that is open. Nobody plays
@@ -28,8 +33,9 @@ fn main() -> Result<(), AppError> {
     match (args.next().as_deref(), args.next()) {
         (Some("host"), name) => println!("invite: {}", app.host(name.as_deref())?),
         (Some("join"), Some(invite)) => app.join(&invite.parse()?)?,
+        (None, _) => println!("listening for parties on this network"),
         _ => {
-            eprintln!("usage: party host [name] | party join <invite>");
+            eprintln!("usage: party | party host [name] | party join <invite>");
             return Ok(());
         }
     }
@@ -70,6 +76,9 @@ fn main() -> Result<(), AppError> {
                 app.set_profile(&name, None)
             }
             (Some("take"), Some(id)) => app.take_back(id),
+            (Some("join"), Some(number)) => {
+                heard(&app, number).and_then(|invite| app.join(&invite))
+            }
             (Some("host"), Some(number)) => {
                 numbered(&app, number).and_then(|id| app.hand_over(&id))
             }
@@ -132,6 +141,17 @@ fn show_duel(label: &str, duel: &DuelView) {
     );
 }
 
+/// The invite of a nearby party, by its number in the list that is printed.
+fn heard(app: &App, number: &str) -> Result<fissa_node::app::Invite, AppError> {
+    number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| app.view().nearby.get(number.checked_sub(1)?).cloned())
+        .ok_or(AppError::BadInvite)?
+        .invite
+        .parse()
+}
+
 /// The id of a member, by their number in the list that is printed.
 fn numbered(app: &App, number: &str) -> Result<String, AppError> {
     number
@@ -144,6 +164,32 @@ fn numbered(app: &App, number: &str) -> Result<String, AppError> {
 
 fn show(app: &App) {
     let view = app.view();
+    if view.invite.is_none() {
+        println!("-- {} nearby", view.nearby.len());
+        for (number, party) in view.nearby.iter().enumerate() {
+            let playing = party
+                .now_playing
+                .as_ref()
+                .map_or(String::new(), |track| format!(" · playing {}", track.name));
+            println!(
+                "   {}. {} · hosted by {} · {} here{playing}\n      {}",
+                number + 1,
+                if party.name.is_empty() {
+                    "a fissa"
+                } else {
+                    &party.name
+                },
+                if party.host_name.is_empty() {
+                    "someone"
+                } else {
+                    &party.host_name
+                },
+                party.people,
+                party.invite
+            );
+        }
+        return;
+    }
     println!(
         "-- {} · version {}, {} points{}",
         if view.name.is_empty() {

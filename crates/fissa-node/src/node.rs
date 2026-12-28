@@ -16,6 +16,7 @@ use futures_util::StreamExt;
 use p2panda_core::operation::AnyOperation;
 use p2panda_core::{Body, Hash, Operation, SeqNum, SigningKey, Topic, VerifyingKey};
 use p2panda_net::addrs::{NodeInfo, TrustedTransportInfo};
+use p2panda_net::gossip::GossipHandle;
 use p2panda_net::iroh_endpoint::{EndpointAddr, IrohConfig};
 use p2panda_net::iroh_mdns::MdnsDiscoveryMode;
 use p2panda_net::sync::SyncHandle;
@@ -71,7 +72,7 @@ pub struct Node {
     _endpoint: Endpoint,
     _mdns: Option<MdnsDiscovery>,
     _discovery: Discovery,
-    _gossip: Gossip,
+    gossip: Gossip,
 }
 
 impl Node {
@@ -134,7 +135,7 @@ impl Node {
             _endpoint: endpoint,
             _mdns: mdns,
             _discovery: discovery,
-            _gossip: gossip,
+            gossip,
         })
     }
 
@@ -167,6 +168,17 @@ impl Node {
             .await
             .map(drop)
             .map_err(network)
+    }
+
+    /// Opens a channel of small messages to and from every device on the
+    /// network that opened the same one. Nothing on it is stored or signed,
+    /// and a device only hears what is said while it listens.
+    ///
+    /// # Errors
+    ///
+    /// When the channel cannot be opened.
+    pub async fn gossip(&self, topic: Topic) -> Result<GossipHandle, Error> {
+        self.gossip.stream(topic).await.map_err(network)
     }
 
     /// What this device already holds of a party, and the last entry of its
