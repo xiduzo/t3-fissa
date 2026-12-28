@@ -1,4 +1,4 @@
-import { BottomSheet } from "@expo/ui";
+import { BottomSheet, RNHostView } from "@expo/ui";
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -26,12 +26,16 @@ interface Props {
 export function Sheet({ visible, onClose, title, body, children, tone = "light" }: Props) {
   const color = useColors();
   const light = tone === "light";
+  // The sheet is the platform's own tree. Without a host in it, what is
+  // drawn there by React Native shows but does not answer a touch.
   const content = (
-    <View style={styles.content}>
-      {title !== undefined && <Text variant="display">{title}</Text>}
-      {body !== undefined && <Text tone="muted">{body}</Text>}
-      {children}
-    </View>
+    <RNHostView matchContents={{ vertical: true }}>
+      <View style={styles.content}>
+        {title !== undefined && <Text variant="display">{title}</Text>}
+        {body !== undefined && <Text tone="muted">{body}</Text>}
+        {children}
+      </View>
+    </RNHostView>
   );
   return (
     <BottomSheet
