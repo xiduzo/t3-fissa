@@ -1,99 +1,88 @@
 # Fissa
 
 The collaborative listening party. Guests queue tracks, the crowd votes them up or
-down, and the highest-scored track plays next. Modelled as **three small aggregates**
-— Fissa, Track, Wallet — that coordinate by domain events rather than a shared
-transaction.
+down, and the highest-scored track plays next. There is no server: the devices in the
+room hold the party between them (see [ADR-0002](docs/adr/0002-the-party-is-a-fold-over-member-logs.md)).
 
 ## Language
 
-### Aggregates
+### The party
 
 **Fissa**:
-A live listening party, root `pin`. A *small* aggregate: owner, the `currentlyPlaying`
-pointer, `expectedEndTime`, and the member roster. References its Tracks and Wallets by
-id — it does **not** contain them. Owns: the pointer aims at a real Track or nothing;
-lifecycle; owner-only actions.
-_Avoid_: Room, session, "the whole party object".
+A live listening party. Technically a topic that devices sync on, plus the group of who
+may write to it.
+_Avoid_: Room, session.
+
+**Member**:
+A device with a key pair, taking part in one Fissa. No account.
+_Avoid_: User, participant.
+
+**Operation**:
+One signed fact in its author's own append-only log: a track added, a vote cast, a
+track started. Operations are never edited or deleted.
+_Avoid_: Event, message, command.
+
+**Party**:
+The state every member sees: queue, plays, player, points. A **fold** over all
+operations a device has seen. Same operations in, same party out, on every device.
+_Avoid_: "The server state", snapshot.
+
+**Roster**:
+Who is in the Fissa and with which **role**: owner, co-host or guest. Owner and
+co-hosts are **hosts**. An input to the fold, taken from the access-control group.
+
+### Tracks
 
 **Track**:
-A queued song, root `(pin, trackId)`, owning its **Votes** and **Score**. The voting
-consistency boundary — a vote locks one Track, not the party. Owns: re-vote replaces the
-prior vote (delta `new − previous`); a guest never earns from voting on their own track.
+A queued song, named by its Spotify track id. It belongs to whoever added it first.
 _Avoid_: Song, queue item.
 
-**Wallet** (= Membership):
-A guest's participation in one Fissa, root `(pin, userId)`, holding their **Points**
-balance. Owns the **`points >= 0` on spend** invariant — the reason it's a separate
-aggregate. Starts at 50.
-_Avoid_: Player row, participant, account.
-
-### Values
+**Round**:
+One stretch of a track's life in the queue. Round 0 runs until the track first plays;
+each play starts the next. Adds and votes name the round they are for.
 
 **Vote**:
-A guest's up (+1) / down (−1) reaction to a Track, unique per `(pin, trackId, user)`.
-Lives inside the Track aggregate.
+A member's up (+1) or down (−1) on a track in a round. One per member, track and
+round; a later vote replaces it.
 
 **Score**:
-A Track's current net votes, driving queue order (highest plays next); resets to 0 when
-the track plays. `totalScore` is the lifetime net and never resets.
+A track's net votes in its current round. Drives queue order, highest first. Starts
+again from zero when the track plays.
 _Avoid_: Rank, weight.
 
-**Points**:
-A spendable per-Fissa currency held by a Wallet. Governed by one principle:
-**earning is eventual, spending is transactional** (see below).
-_Avoid_: Score (that belongs to a Track), coins, credits.
-
-**Badge**:
-A lifetime, cross-Fissa counter per `(user, name)`. A **projection**, not an aggregate:
-it folds domain events into counts and protects no invariant. Some badges debounce
-(max once per 24h).
-_Avoid_: Achievement object, points aggregate.
+**Queue**:
+The tracks waiting to play, in order. A track waits in its current round if it was
+added for that round or holds a vote from it. The track that is playing does not wait.
 
 ### Playback
 
-**Playback**:
-The engine that advances a Fissa's `currentlyPlaying` pointer — it decides *what plays
-next and when*, drives the Spotify player, tops up the queue with recommendations, and
-rewards the played Track's owner. Distinct from the **Fissa** aggregate, which owns the
-pointer's *lifecycle* and the owner-only commands (skip, restart, pause) that ask Playback
-to act. Playback reads/writes through repositories; it holds no invariant of its own.
-_Avoid_: Player (that's Spotify's device), scheduler (that's the background sync loop).
+**Player**:
+The one member whose Spotify account plays the music. Held as a **lease** with a
+**term** number: any member with Spotify Premium can claim a higher term when the
+player is gone.
+_Avoid_: Host (that is a role), device (that is Spotify's speaker).
 
-### Coordination
+**Play**:
+A track the player started. Only the holder of a term can record one, and the plays
+are the only record of what played.
 
-**Earning is eventual, spending is transactional**:
-Vote-credit, play-reward, and skip-penalty raise **PointsAwarded** events that the Wallet
-folds shortly after the cause commits (a ~50ms balance lag is accepted). Spending is a
-synchronous **Wallet** command that checks `points >= 0` against committed state, so the
-floor always holds.
+**Skip**:
+A host cutting a play short.
 
-**Outbox**:
-Domain events are written to an outbox table in the same transaction as their cause and
-drained by a worker — at-least-once delivery. Folds must be **idempotent** (dedupe by
-event id) so redelivery never double-credits.
+### Points
 
-**Domain events**:
-**PointsAwarded** `{eventId, walletPin, userId, amount, reason}` ·
-**VoteCast** `{byUser, forUser, direction}` · **TrackAdded** `{userId, count}` ·
-**FissaCreated** `{userId}` · **MemberJoined** `{userId}`. Raised by an aggregate, drained
-from the outbox into the Badge projection and Wallets.
+**Points**:
+A per-Fissa currency. Everyone starts with 50. A track's owner earns each vote others
+cast on it, earns its score again when it plays, and loses 5 when a host skips it. A
+member's vote on their own track earns them nothing.
+_Avoid_: Score (that belongs to a track), coins, credits.
+
+**Spend**:
+A request to pay points. It costs nothing until the player **settles** it, and the
+first answer stands. Earning is eventual, spending is checked.
 
 ## Flagged ambiguities
 
-- **Score** is overloaded: a *Track's* net votes vs. a *Badge's* counter. Always qualify
-  ("track score", "badge score").
-- **Points floor**: hard clamp at 0 everywhere, or floor only on explicit spend while skip
-  penalties may go negative? Undecided — resolve when the first spend command lands.
-
-## Example dialogue
-
-> **Dev:** A vote comes in on someone else's track. What's the consistency boundary?
-> **Domain expert:** Just that one Track. Its score moves and the vote is recorded
-> atomically — the party isn't locked. The owner's reward isn't part of that transaction;
-> the Track raises a `PointsAwarded` event.
-> **Dev:** So when does the owner's balance go up?
-> **Domain expert:** A beat later — the worker drains the outbox and the owner's Wallet
-> folds the event. Earning is eventual. But if that owner tries to *spend*, that's a
-> synchronous command on their Wallet that checks the balance can't go below zero.
-> Spending never waits on an event.
+- **What a spend buys** is undecided. The mechanism exists; no product use does yet.
+- **A removed member** loses everything they wrote, including tracks others voted on.
+  Whether their tracks should stay is open until removal is built on the group.

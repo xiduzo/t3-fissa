@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by 0002
 ---
 
 # Split the Fissa domain into three aggregates coordinated by events

@@ -8,7 +8,7 @@ This branch (`rebuild`) is a ground-up rewrite with no server of ours. The phone
 
 Early. What exists:
 
-- `crates/fissa-core`: the queue rules (add, vote, ordering), with tests. Builds for WebAssembly.
+- `crates/fissa-core`: the party model (queue, rounds, player lease, plays, roles, points) and the signed wire format, with tests. Builds for WebAssembly.
 - `apps/native`: an empty Expo app carrying Fissa's name, icon and store identifiers.
 
 Nothing connects yet: no sync between devices, no Spotify, no screens.
@@ -20,7 +20,7 @@ crates/
   fissa-core/    the party model: operations in, one state out, no I/O
 apps/
   native/        the Expo app (phone, tablet, Mac)
-docs/            decision records and steering notes (still describe version 4)
+docs/            decision records (ADR-0002 is the rebuild) and steering notes (still version 4)
 scripts/
   gates.sh       every check a change has to pass
 ```
