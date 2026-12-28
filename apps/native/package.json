@@ -11,6 +11,8 @@
     "doctor": "expo-doctor"
   },
   "dependencies": {
+    "@expo-google-fonts/inter": "^0.4.3",
+    "@expo/vector-icons": "^15.0.2",
     "expo": "~58.1.5",
     "expo-auth-session": "~58.0.21",
     "expo-constants": "~58.0.16",
