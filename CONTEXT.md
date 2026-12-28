@@ -57,6 +57,19 @@ What a guest needs to join: which Fissa, and who owns it. A short text, shown as
 code and shared as a link. It is not a secret beyond that: whoever has it can join.
 _Avoid_: PIN, room code.
 
+**Beacon**:
+What a member's device says to the local network about its party every few seconds:
+the invite, the party's name, the host's name, how many members are here and what is
+playing. One member announces a party at a time: the host, or a guest when the host
+has gone quiet. Nobody signs a beacon, so it is a hint and not a fact (see
+[ADR-0005](docs/adr/0005-parties-are-found-by-unsigned-beacons.md)).
+_Avoid_: Advertisement, broadcast, ping.
+
+**Nearby**:
+The parties a device hears beacons of and is not in. A party leaves the list when a
+beacon says it is over, or when none came for a while.
+_Avoid_: Discovery, lobby (the lobby is the channel the beacons travel on).
+
 **Node**:
 The part of the app that holds the logs, syncs them with other devices and talks to
 Spotify. One per device. The screens ask it for a **view** and tell it what the
@@ -141,5 +154,9 @@ first answer stands. Earning is eventual, spending is checked.
   over yet.
 - **Spots are counted on each member's own clock**, and the app refuses an add over
   the limit; the fold does not. A changed app could add more.
+- **Nearby means "on this network"**, not "close by". The list is ordered by how many
+  members are here: a device cannot tell how far away a party is.
+- **Anyone on the network can join a party that is nearby.** The beacon carries the
+  invite. A party that should stay private has no way to say so yet.
 - **"Room"** is what the screens call a Fissa ("Room rules", "fits the room"). The
   code and these docs say Fissa.

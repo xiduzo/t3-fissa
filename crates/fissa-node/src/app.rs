@@ -128,6 +128,9 @@ pub struct Settings {
     /// which party it is in. `None` keeps both in memory: a restart then
     /// leaves the party.
     pub data: Option<PathBuf>,
+    /// How often a party is announced to the network, and how long a device
+    /// remembers one it heard.
+    pub nearby: Timing,
 }
 
 impl Settings {
@@ -141,6 +144,7 @@ impl Settings {
             bind: IrohConfig::default(),
             mdns: true,
             data: None,
+            nearby: Timing::default(),
         }
     }
 }
@@ -180,6 +184,8 @@ pub struct App {
     party_file: Option<PathBuf>,
     profile: Mutex<Option<Profile>>,
     profile_file: Option<PathBuf>,
+    /// Where this device hears of parties and announces its own.
+    lobby: nearby::Lobby,
     // Last: the node's tasks run on it, so it has to outlive them.
     runtime: Runtime,
 }
@@ -225,6 +231,15 @@ impl App {
         let node = runtime
             .block_on(Node::start(key.clone(), config))
             .map_err(|error| AppError::Start(error.to_string()))?;
+        let local = Arc::<AtomicU64>::default();
+        let lobby = runtime
+            .block_on(nearby::Lobby::start(
+                &node,
+                &settings.network_id,
+                settings.nearby,
+                Arc::clone(&local),
+            ))
+            .map_err(|error| AppError::Start(error.to_string()))?;
         let app = Self {
             key,
             node,
@@ -232,10 +247,11 @@ impl App {
             sign_in: Mutex::new(None),
             may_play: AtomicBool::new(false),
             stopped: Arc::default(),
-            local: Arc::default(),
+            local,
             party_file,
             profile: Mutex::new(profile),
             profile_file,
+            lobby,
             runtime,
         };
         // Back into the party the device was in when the app last ran. A file
@@ -339,6 +355,7 @@ impl App {
         });
         self.play(joined.as_mut());
         drop(joined);
+        self.lobby.announce(&self.runtime, &fissa, invite);
         if let Some(file) = &self.party_file {
             // Best effort: without the file a restart leaves the party.
             let _ = std::fs::write(file, invite.to_string());
@@ -689,6 +706,7 @@ impl App {
             signed_in: locked(&self.sign_in).is_some(),
             may_play: self.may_play.load(Ordering::Relaxed),
             player_stopped: locked(&self.stopped).clone(),
+            nearby: self.nearby(),
             ..View::default()
         };
         let (party, invite) = match locked(&self.joined).as_ref() {
@@ -763,9 +781,12 @@ fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
         .ok_or(AppError::NotAMember)
 }
 
+mod nearby;
 #[cfg(test)]
 mod tests;
 mod view;
+
+pub use nearby::Timing;
 
 pub use view::{
     EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Recap, RulesView,

@@ -1,4 +1,6 @@
+use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use fissa_core::{TrackId, TrackInfo, Vote};
@@ -7,12 +9,27 @@ use std::path::PathBuf;
 
 use super::*;
 
-/// A port nothing listens on right now.
+/// A port nothing listens on right now, and that no other test was given.
+///
+/// The port is free again the moment it is found, so the machine can hand it
+/// to the next test that asks, before the first one has bound it. Two devices
+/// on one port do not start. Tests run side by side, so each port is given
+/// once.
 fn free_port() -> u16 {
-    UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-        .and_then(|socket| socket.local_addr())
-        .expect("a free port on this machine")
-        .port()
+    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+    loop {
+        let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|socket| socket.local_addr())
+            .expect("a free port on this machine")
+            .port();
+        let new = GIVEN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(port);
+        if new {
+            return port;
+        }
+    }
 }
 
 /// Settings for a device on this machine, and where to reach it. mDNS is

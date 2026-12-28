@@ -238,7 +238,8 @@ pub struct View {
     pub signed_in: bool,
     /// This device may become the player: its owner said so.
     pub may_play: bool,
-    /// The parties this device can join without an invite, nearest first.
+    /// The parties this device can join without an invite, the fullest
+    /// first.
     pub nearby: Vec<Nearby>,
     /// `None` when this device is not in a party. The rest is then empty.
     pub invite: Option<String>,
