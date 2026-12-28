@@ -1,18 +1,26 @@
-import { Image, StyleSheet, View } from "react-native";
+import { Image, View } from "react-native";
 
-import { type Colors, useStyles } from "@/lib/theme";
+import { gradient, radius as radii, useColors } from "@/lib/theme";
 
-/** A track's cover art, or an empty tile when it has none. */
-export function Cover({ uri, size }: { uri: string | null; size: number }) {
-  const styles = useStyles(themed);
-  const shape = { width: size, height: size, borderRadius: size / 8 };
-  if (uri === null) {
-    return <View style={[styles.empty, shape]} />;
-  }
-  return <Image accessibilityIgnoresInvertColors source={{ uri }} style={shape} />;
+interface Props {
+  uri: string | null;
+  size: number;
+  /** Corner radius. Default: 10 up to 64 wide, 16 above. */
+  radius?: number;
 }
 
-const themed = (color: Colors) =>
-  StyleSheet.create({
-    empty: { backgroundColor: color.raised },
-  });
+/** A track's cover art, or the theme's gradient when it has none. */
+export function Cover({ uri, size, radius }: Props) {
+  const color = useColors();
+  const shape = { width: size, height: size, borderRadius: radius ?? (size > 64 ? radii.l : radii.s) };
+  if (uri === null) {
+    return <View style={[shape, { backgroundColor: color.gradient[0], backgroundImage: gradient(color) }]} />;
+  }
+  return (
+    <Image
+      accessibilityIgnoresInvertColors
+      source={{ uri }}
+      style={[shape, { backgroundColor: color.raised }]}
+    />
+  );
+}

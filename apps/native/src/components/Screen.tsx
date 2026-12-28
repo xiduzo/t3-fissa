@@ -1,0 +1,62 @@
+import type { ReactNode } from "react";
+import { ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { space, useColors, WIDE } from "@/lib/theme";
+
+interface Props {
+  children: ReactNode;
+  /** Lets the content scroll. Default false: the content fills the screen. */
+  scroll?: boolean;
+  /** Stays at the bottom, above the home indicator: a main button, the tab bar. */
+  footer?: ReactNode;
+  /** Side padding of 24 and a gap of 24 between children. Default true. */
+  padded?: boolean;
+  /** Space between children when `padded`. Default 24. */
+  gap?: number;
+}
+
+/** A full screen in the party's theme, clear of the notch and home indicator. */
+export function Screen({ children, scroll = false, footer, padded = true, gap = space.l }: Props) {
+  const color = useColors();
+  const inset = useSafeAreaInsets();
+  const content = [styles.content, padded && { paddingHorizontal: space.l, gap }];
+  return (
+    <View
+      style={[
+        styles.screen,
+        { backgroundColor: color.background, paddingTop: inset.top + space.s, paddingBottom: inset.bottom },
+      ]}
+    >
+      {scroll ? (
+        <ScrollView
+          contentContainerStyle={[content, styles.scrolled]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          style={styles.fill}
+        >
+          {children}
+        </ScrollView>
+      ) : (
+        <View style={[styles.fill, content]}>{children}</View>
+      )}
+      {footer !== undefined && <View style={styles.footer}>{footer}</View>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  fill: { flex: 1 },
+  content: { width: "100%", maxWidth: WIDE, alignSelf: "center" },
+  scrolled: { paddingBottom: space.l },
+  footer: {
+    width: "100%",
+    maxWidth: WIDE,
+    alignSelf: "center",
+    paddingHorizontal: space.l,
+    paddingTop: space.s,
+    paddingBottom: space.s,
+    gap: space.m,
+  },
+});
