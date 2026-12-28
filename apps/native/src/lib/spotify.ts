@@ -22,8 +22,23 @@ const clientId = (Constants.expoConfig?.extra as { spotifyClientId: string }).sp
 /** Registered for the app in Spotify's developer dashboard. */
 const redirectUri = "com.fissa://redirect";
 
-/** Play on, and read, the member's Spotify devices. Search needs none. */
-const scopes = ["user-modify-playback-state", "user-read-playback-state"];
+/**
+ * What the app asks of a Spotify account, all at one sign-in:
+ * play on and read the member's speakers; read their name, picture and
+ * whether they have Premium; read their playlists and what they play most,
+ * to start a party from and to suggest tracks; and save a night as a
+ * playlist or a track to their library.
+ */
+const scopes = [
+  "user-modify-playback-state",
+  "user-read-playback-state",
+  "user-read-private",
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-top-read",
+  "playlist-modify-private",
+  "user-library-modify",
+];
 
 const TOKENS = "fissa.spotify-tokens";
 
@@ -37,6 +52,8 @@ interface Tokens {
   expiresAt: number;
   /** The member lets this device play the party's music. */
   play: boolean;
+  /** The speaker the member chose. Absent: whichever Spotify has active. */
+  device?: string;
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,13 +69,17 @@ async function use(
     refreshToken: answer.refreshToken ?? previous?.refreshToken ?? "",
     expiresAt: Date.now() + (answer.expiresIn ?? 3600) * 1000,
     play,
+    device: previous?.device,
   };
   await SecureStore.setItemAsync(TOKENS, JSON.stringify(tokens));
   await handOver(tokens);
 }
 
 async function handOver(tokens: Tokens): Promise<void> {
-  await fissa.signIn(tokens.accessToken, { play: tokens.play });
+  await fissa.signIn(tokens.accessToken, {
+    play: tokens.play,
+    ...(tokens.device === undefined ? {} : { device: tokens.device }),
+  });
   look();
   clearTimeout(timer);
   const wait = Math.max(tokens.expiresAt - EARLY_MS - Date.now(), 10_000);
@@ -107,7 +128,50 @@ export async function signIn(play: boolean): Promise<boolean> {
     discovery,
   );
   await use(answer, play);
+  await nameFromSpotify();
   return true;
+}
+
+/**
+ * Shows the member under their Spotify name and picture, unless they already
+ * said how they want to be shown.
+ */
+async function nameFromSpotify(): Promise<void> {
+  try {
+    if (fissa.view().profile !== null) {
+      return;
+    }
+    const account = await fissa.account();
+    if (account.name !== "") {
+      await fissa.setProfile(account.name, account.image);
+      look();
+    }
+  } catch {
+    // Spotify could not be reached. The app asks for a name instead.
+  }
+}
+
+/**
+ * Makes this device the party's player on the chosen speaker, and remembers
+ * the choice. Without a speaker it plays on whichever one Spotify has active.
+ * The member has to be signed in.
+ */
+export async function playOn(device?: string): Promise<void> {
+  const kept = await SecureStore.getItemAsync(TOKENS);
+  if (kept !== null) {
+    const tokens: Tokens = { ...(JSON.parse(kept) as Tokens), play: true, device };
+    await SecureStore.setItemAsync(TOKENS, JSON.stringify(tokens));
+  }
+  await fissa.playOn(device);
+  look();
+}
+
+/** Forgets the Spotify sign-in on this device. */
+export async function signOut(): Promise<void> {
+  clearTimeout(timer);
+  await SecureStore.deleteItemAsync(TOKENS);
+  await fissa.signOut();
+  look();
 }
 
 /** Lets this device play the party's music, signing in first if needed. */
