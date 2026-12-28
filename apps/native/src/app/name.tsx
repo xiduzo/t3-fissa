@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useCanGoBack, useLocalSearchParams } from "expo-router";
 import * as fissa from "fissa-node";
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
@@ -54,7 +54,7 @@ function NameForm({
   const [account, setAccount] = useState<fissa.Account | null>(null);
   const signedIn = party.signedIn;
   const typed = name.trim();
-  const mayGoBack = router.canGoBack();
+  const mayGoBack = useCanGoBack();
 
   useEffect(() => {
     if (!signedIn) {
