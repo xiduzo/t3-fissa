@@ -1,10 +1,13 @@
+import { MenuView } from "@expo/ui/community/menu";
 import type { Person } from "fissa-node";
-import { Pressable, StyleSheet, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { Avatar } from "@/components/Avatar";
 import { Text } from "@/components/Text";
 import { personName } from "@/lib/format";
+import { space, WIDE } from "@/lib/theme";
 
+import { askHandOver, askRemove } from "./asks";
 import { count } from "./words";
 
 /** For how long after walking in someone has "just joined". */
@@ -15,8 +18,8 @@ interface Props {
   now: number;
   /** How many tiles share a line. */
   columns: number;
-  /** Set for the host, on anyone but themselves: opens what the host can do with them. */
-  onPress?: () => void;
+  /** For the host, on anyone but themselves: a tap opens what the host can do with them. */
+  hosted?: boolean;
 }
 
 /** What to say under a name. */
@@ -28,7 +31,7 @@ function note(person: Person, now: number): string | null {
 }
 
 /** One face in the grid of who is here. */
-export function PersonTile({ person, now, columns, onPress }: Props) {
+export function PersonTile({ person, now, columns, hosted = false }: Props) {
   const name = personName(person.name);
   const under = note(person, now);
   const tile = (
@@ -44,9 +47,11 @@ export function PersonTile({ person, now, columns, onPress }: Props) {
       )}
     </View>
   );
-  // Rounded down, so the last tile of a line never wraps on a rounding error.
-  const width = { width: `${Math.floor(10_000 / columns) / 100}%` } as const;
-  if (onPress === undefined) {
+  // In points, not a share: the menu sizes itself to what is in it. Rounded
+  // down, so the last tile of a line never wraps on a rounding error.
+  const window = useWindowDimensions().width;
+  const width = { width: Math.floor((Math.min(window, WIDE) - 2 * space.l) / columns) };
+  if (!hosted) {
     return (
       <View accessible accessibilityLabel={under === null ? name : `${name}, ${under}`} style={width}>
         {tile}
@@ -54,20 +59,31 @@ export function PersonTile({ person, now, columns, onPress }: Props) {
     );
   }
   return (
-    <Pressable
-      accessibilityHint="Opens what you can do as the host"
-      accessibilityLabel={`${name}, ${count(person.tracks, "song")} in the queue`}
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [width, pressed && styles.pressed]}
+    <MenuView
+      actions={[
+        { id: "host", title: `Make ${name} host`, image: "rosette", attributes: { hidden: !person.here } },
+        { id: "remove", title: `Remove ${name}`, image: "person.badge.minus", attributes: { destructive: true } },
+      ]}
+      colorScheme="dark"
+      onPressAction={({ nativeEvent }) =>
+        void (nativeEvent.event === "host" ? askHandOver(person) : askRemove(person))
+      }
+      title={`${count(person.tracks, "song")} in the queue`}
     >
-      {tile}
-    </Pressable>
+      <View
+        accessibilityHint="Opens what you can do as the host"
+        accessibilityLabel={`${name}, ${count(person.tracks, "song")} in the queue`}
+        accessibilityRole="button"
+        accessible
+        style={width}
+      >
+        {tile}
+      </View>
+    </MenuView>
   );
 }
 
 const styles = StyleSheet.create({
   tile: { alignItems: "center", gap: 6, paddingVertical: 12, paddingHorizontal: 4, minHeight: 112 },
   gone: { opacity: 0.45 },
-  pressed: { opacity: 0.7 },
 });

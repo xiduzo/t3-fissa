@@ -1,7 +1,6 @@
 // A party's four places as the platform's own tab bar: the queue, adding
 // songs, the people in the room, the settings.
 
-import Feather from "@expo/vector-icons/Feather";
 import { NativeTabs } from "expo-router/native-tabs";
 
 import { useParty } from "@/lib/party";
@@ -26,20 +25,20 @@ export default function PartyTabs() {
       tintColor={color.accent}
     >
       <Trigger name="party">
-        <Trigger.Icon sf="music.note.list" src={<Trigger.VectorIcon family={Feather} name="list" />} />
+        <Trigger.Icon sf="music.note.list" md="queue_music" />
         <Trigger.Label>Queue</Trigger.Label>
       </Trigger>
       <Trigger name="add">
-        <Trigger.Icon sf="plus.circle.fill" src={<Trigger.VectorIcon family={Feather} name="plus-circle" />} />
+        <Trigger.Icon sf="plus.circle.fill" md="add_circle" />
         <Trigger.Label>Add</Trigger.Label>
       </Trigger>
       <Trigger name="people">
-        <Trigger.Icon sf="person.2.fill" src={<Trigger.VectorIcon family={Feather} name="users" />} />
+        <Trigger.Icon sf="person.2.fill" md="group" />
         <Trigger.Label>People</Trigger.Label>
         <Trigger.Badge hidden={here < 2}>{here > 99 ? "99+" : String(here)}</Trigger.Badge>
       </Trigger>
       <Trigger name="rules">
-        <Trigger.Icon sf="slider.horizontal.3" src={<Trigger.VectorIcon family={Feather} name="sliders" />} />
+        <Trigger.Icon sf="slider.horizontal.3" md="tune" />
         <Trigger.Label>Settings</Trigger.Label>
       </Trigger>
     </NativeTabs>

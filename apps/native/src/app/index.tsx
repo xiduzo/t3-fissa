@@ -32,6 +32,8 @@ const open = __DEV__ ? process.env.EXPO_PUBLIC_OPEN : undefined;
  * a keyboard: `EXPO_PUBLIC_AS=Sim EXPO_PUBLIC_OPEN=/join?invite=…`.
  */
 const as = __DEV__ ? (process.env.EXPO_PUBLIC_AS ?? "") : "";
+/** `EXPO_PUBLIC_LEAVE=1` leaves the fissa the device is in first, so that it can join another. */
+const leaveFirst = __DEV__ && process.env.EXPO_PUBLIC_LEAVE === "1";
 let opened = false;
 
 export default function Start() {
@@ -40,6 +42,7 @@ export default function Start() {
     if (named) return;
     void startNode()
       .then(() => (fissa.view().profile === null ? fissa.setProfile(as) : null))
+      .then(() => (leaveFirst && fissa.view().invite !== null ? fissa.leave(true) : null))
       .catch(() => null)
       .then(() => setNamed(true));
   }, [named]);

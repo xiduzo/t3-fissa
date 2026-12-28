@@ -15,11 +15,11 @@ import { Section } from "@/components/host/Section";
 import { useAttempt } from "@/components/host/useAttempt";
 import { Row } from "@/components/Row";
 import { Screen } from "@/components/Screen";
-import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Stepper } from "@/components/Stepper";
 import { Title } from "@/components/Text";
 import { Toggle } from "@/components/Toggle";
+import { askThen } from "@/lib/ask";
 import { partyName, personName } from "@/lib/format";
 import { useParty } from "@/lib/party";
 import { signIn, signOut } from "@/lib/spotify";
@@ -37,8 +37,8 @@ export default function RulesScreen() {
   // What the host just chose, shown until the node has it.
   const [draft, setDraft] = useState<fissa.Rules | null>(null);
   const sent = useRef(0);
-  const { problem, busy, attempt } = useAttempt();
-  const [sheet, setSheet] = useState<"name" | "leave" | "spotify" | null>(null);
+  const { problem, attempt } = useAttempt();
+  const [sheet, setSheet] = useState<"name" | "leave" | null>(null);
   // Counts openings, so the name and leave sheets start fresh each time.
   const [opened, setOpened] = useState(0);
 
@@ -66,10 +66,24 @@ export default function RulesScreen() {
       ? "Nowhere yet"
       : `${personName(player.name)}'s device`;
 
-  const show = (which: "name" | "leave" | "spotify") => {
+  const show = (which: "name" | "leave") => {
     setOpened(opened + 1);
     setSheet(which);
   };
+
+  const leaveSpotify = () =>
+    void askThen(
+      {
+        title: "Sign out of Spotify?",
+        body: party.iAmThePlayer
+          ? "The music plays from this device. It stops when you sign out."
+          : "You stay in the room and can still vote. To search for songs you sign in again.",
+        yes: "Sign out",
+        no: "Stay signed in",
+        destructive: party.iAmThePlayer,
+      },
+      signOut,
+    );
 
   /** Sends the whole rules with one thing changed. */
   const change = (patch: Partial<fissa.Rules>) => {
@@ -215,7 +229,7 @@ export default function RulesScreen() {
             }
             icon="headphones"
             label="Spotify"
-            onPress={party.signedIn ? () => show("spotify") : () => void attempt(() => signIn(false))}
+            onPress={party.signedIn ? leaveSpotify : () => void attempt(() => signIn(false))}
             value={party.signedIn ? "Signed in" : "Sign in"}
           />
         </Section>
@@ -250,23 +264,6 @@ export default function RulesScreen() {
         party={party}
         visible={sheet === "leave"}
       />
-      <Sheet
-        body={
-          party.iAmThePlayer
-            ? "The music plays from this device. It stops when you sign out."
-            : "You stay in the room and can still vote. To search for songs you sign in again."
-        }
-        onClose={() => setSheet(null)}
-        title="Sign out of Spotify?"
-        visible={sheet === "spotify"}
-      >
-        <Button
-          busy={busy}
-          title="Sign out"
-          onPress={() => void attempt(signOut).then(() => setSheet(null))}
-        />
-        <Button disabled={busy} kind="ghost" title="Stay signed in" onPress={() => setSheet(null)} />
-      </Sheet>
     </Screen>
   );
 }

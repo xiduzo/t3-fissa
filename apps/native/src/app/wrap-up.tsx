@@ -15,9 +15,9 @@ import { Problem } from "@/components/host/Problem";
 import { useAttempt } from "@/components/host/useAttempt";
 import { Icon, type IconName } from "@/components/Icon";
 import { Screen } from "@/components/Screen";
-import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Text, Title } from "@/components/Text";
+import { ask } from "@/lib/ask";
 import { personName, timeOfDay } from "@/lib/format";
 import { useParty } from "@/lib/party";
 import { useColors } from "@/lib/theme";
@@ -84,7 +84,6 @@ export default function WrapUp() {
   const party = useParty();
   const color = useColors();
   const [choice, setChoice] = useState<Way>("lastTrack");
-  const [asking, setAsking] = useState(false);
   const { problem, busy, attempt } = useAttempt();
 
   // Once the night is over, the screen under this one shows the recap.
@@ -159,9 +158,18 @@ export default function WrapUp() {
   const chosen = ways.find((way) => way.how === choice) ?? ways[0]!;
   const start = async (how: Way) => {
     const started = await attempt(() => fissa.end(how, how === "windDown" ? WIND_DOWN_MIN : undefined));
-    setAsking(false);
     // After "now" the night is over, and that closes this screen.
     if (started && how !== "now") leave();
+  };
+  const endNow = async () => {
+    const sure = await ask({
+      title: "End it now?",
+      body: "The music stops for everyone and nothing more plays tonight.",
+      yes: "End now for everyone",
+      no: "Keep partying",
+      destructive: true,
+    });
+    if (sure) await start("now");
   };
 
   return (
@@ -171,10 +179,10 @@ export default function WrapUp() {
           <View style={styles.buttons}>
             <Problem text={problem} />
             <Button
-              busy={busy && !asking}
+              busy={busy}
               title={chosen.start}
               tone={choice === "now" ? "problem" : "accent"}
-              onPress={() => (choice === "now" ? setAsking(true) : void start(choice))}
+              onPress={() => void (choice === "now" ? endNow() : start(choice))}
             />
             <Button disabled={busy} kind="ghost" title="Keep partying" onPress={() => leave()} />
           </View>
@@ -198,16 +206,6 @@ export default function WrapUp() {
           ))}
         </View>
       </Column>
-
-      <Sheet
-        body="The music stops for everyone and nothing more plays tonight."
-        onClose={() => setAsking(false)}
-        title="End it now?"
-        visible={asking}
-      >
-        <Button busy={busy} title="End now for everyone" tone="problem" onPress={() => void start("now")} />
-        <Button disabled={busy} kind="ghost" title="Keep partying" onPress={() => setAsking(false)} />
-      </Sheet>
     </Screen>
   );
 }

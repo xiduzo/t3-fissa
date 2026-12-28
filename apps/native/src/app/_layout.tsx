@@ -5,12 +5,13 @@ import {
   Inter_700Bold,
   useFonts,
 } from "@expo-google-fonts/inter";
-import { Stack } from "expo-router";
+import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { Appearance, Platform } from "react-native";
 
-import { iconFont } from "@/components/Icon";
+import { Asker } from "@/components/Asker";
+import { iconFont } from "@/lib/iconFont";
 import { startNode } from "@/lib/party";
 import { restore } from "@/lib/spotify";
 import { useColors } from "@/lib/theme";
@@ -51,8 +52,21 @@ export default function Layout() {
     headerBackButtonDisplayMode: "minimal",
   } as const;
 
+  const theme = {
+    ...DarkTheme,
+    colors: {
+      ...DarkTheme.colors,
+      primary: color.accent,
+      background: color.background,
+      card: color.background,
+      text: color.text,
+      border: color.background,
+    },
+  };
+
   return (
-    <>
+    // A dark theme, or iOS draws the header's glass, buttons and search field for a light screen.
+    <ThemeProvider value={theme}>
       <StatusBar style="light" />
       <Stack
         screenOptions={{
@@ -75,6 +89,7 @@ export default function Layout() {
         <Stack.Screen name="recap" options={{ gestureEnabled: false }} />
         <Stack.Screen name="gallery" />
       </Stack>
-    </>
+      <Asker />
+    </ThemeProvider>
   );
 }

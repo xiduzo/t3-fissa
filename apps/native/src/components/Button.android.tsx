@@ -2,6 +2,7 @@ import {
   CircularProgressIndicator,
   Button as FilledButton,
   FilledTonalButton,
+  Icon,
   OutlinedButton,
   Row,
   Text,
@@ -12,6 +13,7 @@ import { fillMaxWidth, height, size as sized } from "@expo/ui/jetpack-compose/mo
 import { useColors } from "@/lib/theme";
 
 import type { ButtonProps } from "./Button.types";
+import { drawables } from "./drawables.android";
 import { Native } from "./Native";
 import { useOnLight } from "./Surface";
 
@@ -29,6 +31,7 @@ export function Button({
   kind = "primary",
   size = "large",
   tone = "accent",
+  icon,
   busy = false,
   disabled = false,
   label,
@@ -37,6 +40,7 @@ export function Button({
   const onLight = useOnLight();
   const large = size === "large";
   const Kind = kinds[kind];
+  const drawable = icon === undefined ? undefined : drawables[icon];
   // The filled button is the party's exact colour, not the tone Material derives from it.
   const fill = tone === "problem" ? color.problem : onLight ? color.onLight : color.accent;
   const ink = onLight && tone !== "problem" ? color.light : color.onAccent;
@@ -49,7 +53,11 @@ export function Button({
         onClick={onPress}
       >
         <Row horizontalArrangement={{ spacedBy: 8 }} verticalAlignment="center">
-          {busy && <CircularProgressIndicator modifiers={[sized(18, 18)]} />}
+          {busy ? (
+            <CircularProgressIndicator modifiers={[sized(18, 18)]} />
+          ) : (
+            drawable !== undefined && <Icon size={large ? 20 : 16} source={drawable} />
+          )}
           <Text style={{ fontSize: large ? 17 : 13, fontWeight: "600" }}>{title}</Text>
         </Row>
       </Kind>

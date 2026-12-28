@@ -1,7 +1,8 @@
-import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { Redirect, router, Stack, useLocalSearchParams } from "expo-router";
 import * as fissa from "fissa-node";
-import { useEffect, useState } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { FlatList, ScrollView, StyleSheet, View } from "react-native";
+import type { SearchBarCommands } from "react-native-screens";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
@@ -15,9 +16,8 @@ import { SpotifyCard } from "@/components/party/SpotifyCard";
 import { type Asked, useAsked } from "@/components/party/useAsked";
 import { artistsOf, codeOf, needsSpotify, refusal, songs } from "@/components/party/words";
 import { Screen } from "@/components/Screen";
-import { SearchField } from "@/components/SearchField";
 import { Segmented } from "@/components/Segmented";
-import { Text, Title } from "@/components/Text";
+import { Text } from "@/components/Text";
 import { clock, timeOfDay } from "@/lib/format";
 import { act, useParty } from "@/lib/party";
 import { space, useColors } from "@/lib/theme";
@@ -50,6 +50,7 @@ export default function Add() {
     }
   }, [params.show]);
   const [query, setQuery] = useState("");
+  const search = useRef<SearchBarCommands>(null);
   /** The songs added on this visit, by id. */
   const [added, setAdded] = useState<readonly string[]>([]);
   /** How many songs each playlist gave on this visit, by its id. */
@@ -72,8 +73,7 @@ export default function Add() {
 
   if (party === null) {
     return (
-      <Screen tabbed>
-        <Head />
+      <Screen headed tabbed>
         <SongRowsLoading />
       </Screen>
     );
@@ -174,6 +174,7 @@ export default function Add() {
     setAdded([]);
     setFilled({});
     setQuery("");
+    search.current?.cancelSearch();
     router.push("/songs");
   };
   // Above the list, not at the bottom: there the tab bar is.
@@ -192,8 +193,7 @@ export default function Add() {
 
   if (!party.signedIn || signedOut) {
     return (
-      <Screen tabbed>
-        <Head />
+      <Screen headed scroll tabbed>
         {tally}
         <SpotifyCard
           onSignedIn={() => {
@@ -289,108 +289,13 @@ export default function Add() {
     return `${artistsOf(track)} · ${what}`;
   };
 
-  const tracks = (answer: Asked<fissa.Track[]>, round: boolean, none: { title: string; body: string }, again: () => void) => {
-    if (answer.status === "failed") {
-      return (
-        <EmptyState
-          action={{ title: "Try again", onPress: again }}
-          body={refusal(answer.error)}
-          icon="cloud-off"
-          title="Spotify didn't come through"
-          tone="problem"
-        />
-      );
-    }
-    if (answer.status !== "done") {
-      return <SongRowsLoading cover={round ? 56 : 48} />;
-    }
-    if (answer.value.length === 0) {
-      return <EmptyState body={none.body} icon={round ? "music" : "search"} title={none.title} />;
-    }
-    return (
-      <FlatList
-        contentContainerStyle={styles.list}
-        data={answer.value}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(track) => track.id}
-        renderItem={({ item }) => (
-          <SongRow
-            cover={round ? 56 : 48}
-            dim={noExplicit && item.explicit && !queue.some((each) => each.track.id === item.id)}
-            second={second(item)}
-            track={item}
-          >
-            {control(item, round)}
-          </SongRow>
-        )}
-        showsVerticalScrollIndicator={false}
-        style={styles.fill}
-      />
-    );
-  };
-
-  const playlists = () => {
-    if (lists.status === "failed") {
-      return (
-        <EmptyState
-          action={{ title: "Try again", onPress: listAgain }}
-          body={refusal(lists.error)}
-          icon="cloud-off"
-          title="Spotify didn't come through"
-          tone="problem"
-        />
-      );
-    }
-    if (lists.status !== "done") {
-      return <SongRowsLoading />;
-    }
-    if (lists.value.length === 0) {
-      return (
-        <EmptyState
-          body="Make one in Spotify, or search for a song here."
-          icon="list"
-          title="No playlists on your Spotify"
-        />
-      );
-    }
-    return (
-      <FlatList
-        contentContainerStyle={styles.list}
-        data={lists.value}
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(list) => list.id}
-        renderItem={({ item }) => {
-          const gave = filled[item.id];
-          return (
-            <SongRow second={gave === undefined ? songs(item.tracks) : `${songs(gave)} added`} track={item}>
-              <Button
-                busy={pending.includes(item.id)}
-                disabled={closed}
-                icon="plus"
-                kind="quiet"
-                label={`Add songs from ${item.name}`}
-                onPress={() => fill(item)}
-                size="small"
-                title="Add"
-              />
-            </SongRow>
-          );
-        }}
-        showsVerticalScrollIndicator={false}
-        style={styles.fill}
-      />
-    );
-  };
-
   const spots = party.spots;
   const limited = !party.isHost && spots.limit > 0;
   const left = spots.limit - spots.used;
 
-  return (
-    <Screen gap={space.m} tabbed>
-      <Head />
-      <SearchField onChangeText={setQuery} value={query} />
+  /** What stays above every list and every state of this screen. */
+  const above = (
+    <View style={styles.above}>
       {tally}
       {asked === "" && <Segmented onChange={setShow} options={shows} value={show} />}
       {closed ? (
@@ -419,34 +324,160 @@ export default function Add() {
           title={message}
         />
       )}
-      <View style={styles.fill}>
-        {asked !== ""
+    </View>
+  );
+  /** A state that is not a list, under the same things as a list. */
+  const page = (state: ReactNode) => (
+    <ScrollView
+      contentContainerStyle={styles.page}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardDismissMode="on-drag"
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      style={styles.fill}
+    >
+      {above}
+      {state}
+    </ScrollView>
+  );
+
+  const tracks = (answer: Asked<fissa.Track[]>, round: boolean, none: { title: string; body: string }, again: () => void) => {
+    if (answer.status === "failed") {
+      return page(
+        <EmptyState
+          action={{ title: "Try again", onPress: again }}
+          body={refusal(answer.error)}
+          icon="cloud-off"
+          title="Spotify didn't come through"
+          tone="problem"
+        />,
+      );
+    }
+    if (answer.status !== "done") {
+      return page(<SongRowsLoading cover={round ? 56 : 48} />);
+    }
+    if (answer.value.length === 0) {
+      return page(<EmptyState body={none.body} icon={round ? "music" : "search"} title={none.title} />);
+    }
+    return (
+      <FlatList
+        contentContainerStyle={styles.page}
+        contentInsetAdjustmentBehavior="automatic"
+        data={answer.value}
+        ListHeaderComponent={above}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(track) => track.id}
+        renderItem={({ item }) => (
+          <SongRow
+            cover={round ? 56 : 48}
+            dim={noExplicit && item.explicit && !queue.some((each) => each.track.id === item.id)}
+            second={second(item)}
+            track={item}
+          >
+            {control(item, round)}
+          </SongRow>
+        )}
+        showsVerticalScrollIndicator={false}
+        style={styles.fill}
+      />
+    );
+  };
+
+  const playlists = () => {
+    if (lists.status === "failed") {
+      return page(
+        <EmptyState
+          action={{ title: "Try again", onPress: listAgain }}
+          body={refusal(lists.error)}
+          icon="cloud-off"
+          title="Spotify didn't come through"
+          tone="problem"
+        />,
+      );
+    }
+    if (lists.status !== "done") {
+      return page(<SongRowsLoading />);
+    }
+    if (lists.value.length === 0) {
+      return page(
+        <EmptyState
+          body="Make one in Spotify, or search for a song here."
+          icon="list"
+          title="No playlists on your Spotify"
+        />,
+      );
+    }
+    return (
+      <FlatList
+        contentContainerStyle={styles.page}
+        contentInsetAdjustmentBehavior="automatic"
+        data={lists.value}
+        ListHeaderComponent={above}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(list) => list.id}
+        renderItem={({ item }) => {
+          const gave = filled[item.id];
+          return (
+            <SongRow second={gave === undefined ? songs(item.tracks) : `${songs(gave)} added`} track={item}>
+              <Button
+                busy={pending.includes(item.id)}
+                disabled={closed}
+                icon="plus"
+                kind="quiet"
+                label={`Add songs from ${item.name}`}
+                onPress={() => fill(item)}
+                size="small"
+                title="Add"
+              />
+            </SongRow>
+          );
+        }}
+        showsVerticalScrollIndicator={false}
+        style={styles.fill}
+      />
+    );
+  };
+
+  return (
+    <Screen headed padded={false} tabbed>
+      <Stack.SearchBar
+        autoCapitalize="none"
+        headerIconColor={color.text}
+        hideWhenScrolling={false}
+        hintTextColor={color.faint}
+        onCancelButtonPress={() => setQuery("")}
+        onClose={() => setQuery("")}
+        onChangeText={(event) => setQuery(event.nativeEvent.text)}
+        placeholder="Songs, artists, playlists"
+        placement="stacked"
+        ref={search}
+        textColor={color.text}
+        tintColor={color.accent}
+      />
+      {asked !== ""
+        ? tracks(
+            found,
+            false,
+            { title: `No songs called "${asked}"`, body: "Check the spelling, or try the artist's name." },
+            searchAgain,
+          )
+        : show === "room"
           ? tracks(
-              found,
-              false,
-              { title: `No songs called "${asked}"`, body: "Check the spelling, or try the artist's name." },
-              searchAgain,
+              suggested,
+              true,
+              { title: "Nothing to suggest yet", body: "Search for a song, or pick one of your playlists." },
+              suggestAgain,
             )
-          : show === "room"
-            ? tracks(
-                suggested,
-                true,
-                { title: "Nothing to suggest yet", body: "Search for a song, or pick one of your playlists." },
-                suggestAgain,
-              )
-            : playlists()}
-      </View>
+          : playlists()}
     </Screen>
   );
 }
 
-function Head() {
-  return <Title>Add songs</Title>;
-}
-
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  list: { paddingBottom: space.l },
+  page: { paddingHorizontal: space.l, paddingBottom: space.l },
+  above: { gap: space.m, paddingTop: space.s, paddingBottom: space.m },
   text: { flex: 1, gap: 2 },
   added: { flexDirection: "row", alignItems: "center" },
   check: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },

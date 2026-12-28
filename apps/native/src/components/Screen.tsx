@@ -42,6 +42,8 @@ export function Screen({ children, scroll = false, footer, padded = true, gap = 
       {scroll ? (
         <ScrollView
           contentContainerStyle={[content, styles.scrolled]}
+          // Under a header, iOS keeps the content clear of it and lets it scroll beneath.
+          contentInsetAdjustmentBehavior={headed ? "automatic" : "never"}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           style={styles.fill}

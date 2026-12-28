@@ -8,7 +8,7 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { EmptyState } from "@/components/EmptyState";
 import { HostCard } from "@/components/host/HostCard";
-import { PersonSheet, type Step } from "@/components/host/PersonSheet";
+import { HostPicker } from "@/components/host/HostPicker";
 import { PersonTile } from "@/components/host/PersonTile";
 import { count } from "@/components/host/words";
 import { Screen } from "@/components/Screen";
@@ -22,13 +22,7 @@ export default function People() {
   const party = useParty();
   const now = useNow(30_000);
   const { width } = useWindowDimensions();
-  // What the host's sheet is about. `opened` counts, so each opening starts fresh.
-  const [sheet, setSheet] = useState<{ start: Step; person: string | null; opened: number }>({
-    start: "pick",
-    person: null,
-    opened: 0,
-  });
-  const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   if (party === null) {
     return (
@@ -47,16 +41,12 @@ export default function People() {
   const gone = party.members.filter((member) => !member.here);
   const columns = width >= WIDE ? 6 : 3;
 
-  const show = (start: Step, person: string | null) => {
-    setSheet({ start, person, opened: sheet.opened + 1 });
-    setOpen(true);
-  };
   const tile = (person: Person) => (
     <PersonTile
       columns={columns}
       key={person.id}
       now={now}
-      onPress={party.isHost && !person.isMe ? () => show("menu", person.id) : undefined}
+      hosted={party.isHost && !person.isMe}
       person={person}
     />
   );
@@ -66,7 +56,7 @@ export default function People() {
       <Title>Who's here</Title>
       <HostCard
         canHandOver={here.some((member) => !member.isMe)}
-        onHandOver={() => show("pick", null)}
+        onHandOver={() => setPicking(true)}
         party={party}
       />
 
@@ -115,14 +105,7 @@ export default function People() {
         </View>
       )}
 
-      <PersonSheet
-        key={sheet.opened}
-        members={party.members}
-        onClose={() => setOpen(false)}
-        person={sheet.person}
-        start={sheet.start}
-        visible={open}
-      />
+      <HostPicker members={party.members} onClose={() => setPicking(false)} visible={picking} />
     </Screen>
   );
 }

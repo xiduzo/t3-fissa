@@ -1,9 +1,10 @@
 import * as fissa from "fissa-node";
 import { useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { Button } from "@/components/Button";
 import { Text } from "@/components/Text";
+import { ask } from "@/lib/ask";
 import { act } from "@/lib/party";
 import { useColors } from "@/lib/theme";
 
@@ -14,14 +15,12 @@ const FOR_A_SONG: readonly fissa.Buy[] = ["boost", "cutTheLine", "duel", "shield
 
 /** Asks before the one spend that is not cheap. */
 export function askToCut(song: string, price: number, have: number, onYes: () => void) {
-  Alert.alert(
-    "Cut the line?",
-    `${song} plays right after this song. That costs ${count(price)} of your ${have}, and you can do it once an hour.`,
-    [
-      { text: "Not now", style: "cancel" },
-      { text: `Cut the line · ${price}`, onPress: onYes },
-    ],
-  );
+  void ask({
+    title: "Cut the line?",
+    body: `${song} plays right after this song. That costs ${count(price)} of your ${have}, and you can do it once an hour.`,
+    yes: `Cut the line · ${price}`,
+    no: "Not now",
+  }).then((yes) => yes && onYes());
 }
 
 interface Props {

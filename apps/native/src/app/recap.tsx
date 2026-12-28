@@ -2,21 +2,18 @@
 
 import { Redirect } from "expo-router";
 import * as fissa from "fissa-node";
-import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { Button } from "@/components/Button";
 import { Cover } from "@/components/Cover";
 import { EmptyState } from "@/components/EmptyState";
 import { Column } from "@/components/host/Column";
-import { Problem } from "@/components/host/Problem";
-import { useAttempt } from "@/components/host/useAttempt";
 import { dayOf, signed } from "@/components/host/words";
 import { Badge } from "@/components/Pill";
 import { Screen } from "@/components/Screen";
-import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Text, Title } from "@/components/Text";
+import { askThen } from "@/lib/ask";
 import { partyName, personName, timeOfDay } from "@/lib/format";
 import { useParty } from "@/lib/party";
 import { font } from "@/lib/theme";
@@ -39,8 +36,6 @@ function Stat({ amount, one, many }: { amount: number; one: string; many: string
 
 export default function RecapScreen() {
   const party = useParty();
-  const [asking, setAsking] = useState(false);
-  const { problem, busy, attempt } = useAttempt();
 
   if (party === null) {
     return (
@@ -67,7 +62,20 @@ export default function RecapScreen() {
     <Screen
       footer={
         <Column>
-          <Button title="Close the recap" onPress={() => setAsking(true)} />
+          <Button
+            title="Close the recap"
+            onPress={() =>
+              void askThen(
+                {
+                  title: "Close the recap?",
+                  body: "You leave this fissa, and its recap goes with it.",
+                  yes: "Close the recap",
+                  no: "Keep looking",
+                },
+                () => fissa.leave(true),
+              )
+            }
+          />
         </Column>
       }
       scroll
@@ -131,17 +139,6 @@ export default function RecapScreen() {
           </>
         )}
       </Column>
-
-      <Sheet
-        body="You leave this fissa, and its recap goes with it."
-        onClose={() => setAsking(false)}
-        title="Close the recap?"
-        visible={asking}
-      >
-        <Problem text={problem} />
-        <Button busy={busy} title="Close the recap" onPress={() => void attempt(() => fissa.leave(true))} />
-        <Button disabled={busy} kind="ghost" title="Keep looking" onPress={() => setAsking(false)} />
-      </Sheet>
     </Screen>
   );
 }
