@@ -4,6 +4,7 @@ use fissa_core::{Ending, Party, Rules, TrackId, Vote, NAME_LENGTH};
 use p2panda_core::VerifyingKey;
 use serde::{Deserialize, Serialize};
 
+use super::market::{Duels, Shop, Tag};
 use crate::spotify::Track;
 
 /// How a member wants to be shown. Kept on the device, and said to every
@@ -27,7 +28,7 @@ pub struct Shown {
 }
 
 impl Shown {
-    fn of(party: &Party, track: &TrackId) -> Self {
+    pub(super) fn of(party: &Party, track: &TrackId) -> Self {
         // A track whose adds were all taken back has no info left.
         party.info(track).map_or_else(
             || Self {
@@ -93,6 +94,13 @@ pub struct Waiting {
     pub my_vote: Option<Vote>,
     /// When it starts if nothing changes, in milliseconds since 1970.
     pub starts_at_ms: u64,
+    /// The part of `score` that was bought with boosts.
+    pub boost: i64,
+    /// What happened to the track that a row should show.
+    pub tags: Vec<Tag>,
+    /// Until when the party cannot vote it out, in milliseconds since 1970
+    /// on the player's clock.
+    pub shielded_until_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -266,6 +274,10 @@ pub struct View {
     /// This member's tracks that the party voted out, oldest first.
     pub voted_out: Vec<Out>,
     pub recap: Recap,
+    /// The duel that is open, the one that is coming and the last result.
+    pub duels: Duels,
+    /// What points buy, what this member may buy now, and what was bought.
+    pub shop: Shop,
 }
 
 /// The view of a device that is in a party.
@@ -353,11 +365,13 @@ pub(super) fn inside(
             })
             .collect(),
         recap: recap(party),
+        duels: super::market::duels(party, me),
+        shop: super::market::shop(party, me, now),
         ..outside
     }
 }
 
-fn name_of(party: &Party, key: &VerifyingKey) -> String {
+pub(super) fn name_of(party: &Party, key: &VerifyingKey) -> String {
     party
         .member(key)
         .map(|member| member.name.clone())
@@ -386,6 +400,9 @@ fn queue(party: &Party, me: &VerifyingKey, now: u64) -> Vec<Waiting> {
                 score: queued.score,
                 my_vote: party.vote(me, &queued.track),
                 starts_at_ms,
+                boost: queued.boost,
+                tags: super::market::tags(party, queued, now),
+                shielded_until_ms: queued.shielded_until.map(|until| until / 1_000),
             }
         })
         .collect()

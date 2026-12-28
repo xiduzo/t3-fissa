@@ -93,13 +93,15 @@ A member's up (+1) or down (−1) on a track in a round. One per member, track a
 round; a later vote replaces it.
 
 **Score**:
-A track's net votes in its current round. Drives queue order, highest first. Starts
-again from zero when the track plays.
+A track's net votes in its current round, plus any **boost** bought for it. Drives
+queue order, highest first. Starts again from zero when the track plays.
 _Avoid_: Rank, weight.
 
 **Queue**:
 The tracks waiting to play, in order. A track waits in its current round if it was
 added for that round or holds a vote from it. The track that is playing does not wait.
+The **front of the queue** comes before the score: tracks that cut the line, in the
+order they did, then the winners of duels, in the order the duels closed.
 
 ### Playback
 
@@ -128,12 +130,53 @@ member's vote on their own track earns them nothing.
 _Avoid_: Score (that belongs to a track), coins, credits.
 
 **Spend**:
-A request to pay points. It costs nothing until the player **settles** it, and the
-first answer stands. Earning is eventual, spending is checked.
+A request to pay points for a **purchase**. It costs nothing, and buys nothing, until
+the player **settles** it, and the first answer stands. Earning is eventual, spending
+is checked. Every accepted spend is shown to everyone. Nothing is refunded.
+
+**Purchase**:
+What a spend buys, at a fixed price. All but the extra spot are for one of the
+member's own waiting tracks, in its current round
+(see [ADR-0006](docs/adr/0006-duels-and-spends-are-settled-by-the-player.md)):
+
+- **Boost** (10): +3 on the track's score. It moves the track up and keeps it from
+  being dropped, but it is not a vote: the owner earns nothing from it.
+- **Cut the line** (40): the track goes to the front of the queue. Once an hour per
+  member, on the player's clock.
+- **Call a duel** (25): a duel between the track and the one after it.
+- **Extra spot** (15): one more spot for an hour.
+- **Skip shield** (20): the track cannot be dropped for 30 minutes. Only for the three
+  members with the most points. The host can still skip it once it plays.
+
+_Avoid_: Power-up, perk, item.
+
+### Duels
+
+**Duel**:
+Two waiting tracks, ten seconds, one **pick** per member. The player opens it near the
+end of the track that plays, closes it, and counts. The track with more picks goes to
+the front of the queue; the other keeps its place. A tie changes nothing. A duel pays
+no points. One is due after every so many plays (a rule; off is possible), and when a
+member bought one.
+_Avoid_: Battle, versus, poll.
+
+**Pick**:
+A member's choice in a duel. One per member and duel; a later one replaces it. A pick
+the player had not received when it closed the duel does not change the result.
+_Avoid_: Vote (that is the up or down on a track).
+
+**Streak**:
+How many duels in a row a member picked the winner of. Duels they sat out and duels
+with no winner are passed over.
 
 ## Flagged ambiguities
 
-- **What a spend buys** is undecided. The mechanism exists; no product use does yet.
+- **The player is trusted with spends and duels.** It alone says whether a spend is
+  accepted and how a duel went, and the fold does not check it. A changed app that is
+  the player could accept anything or name any winner. The same already holds for
+  what played.
+- **"Skip" in "Skip shield"** is the party voting a track out (a **drop**), not the
+  host's **skip**. The screens say "can't be skipped"; the code says shield and drop.
 - **A removed member** loses everything they wrote, including tracks others voted on.
   The design says so ("their songs leave the queue"). Whether they can come back is
   undecided: today they cannot.

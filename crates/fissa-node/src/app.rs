@@ -12,7 +12,10 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use fissa_core::{Action, Ending, HostAction, Party, Rules, TrackId, TrackInfo, Vote, NAME_LENGTH};
+use fissa_core::{
+    Action, Ending, HostAction, Party, Purchase, Refusal, Rules, TrackId, TrackInfo, Vote,
+    NAME_LENGTH,
+};
 use p2panda_core::{Hash, SigningKey, Topic, VerifyingKey};
 use p2panda_net::iroh_endpoint::IrohConfig;
 use thiserror::Error;
@@ -51,6 +54,15 @@ pub enum AppError {
     OutOfSpots { frees_at_ms: Option<u64> },
     #[error("that is not a member of this party")]
     NotAMember,
+    /// The points do not buy that now. The code says why.
+    #[error("that cannot be bought now")]
+    CannotBuy(Refusal),
+    #[error("that needs a track to buy it for")]
+    NoTrack,
+    #[error("that duel is not open")]
+    DuelClosed,
+    #[error("that track is not in the duel")]
+    NotInTheDuel,
     #[error(transparent)]
     Node(#[from] node::Error),
     #[error(transparent)]
@@ -74,6 +86,10 @@ impl AppError {
             Self::Explicit => "explicit",
             Self::OutOfSpots { .. } => "out-of-spots",
             Self::NotAMember => "not-a-member",
+            Self::CannotBuy(why) => why.code(),
+            Self::NoTrack => "no-track",
+            Self::DuelClosed => "duel-closed",
+            Self::NotInTheDuel => "not-in-the-duel",
             Self::Node(_) => "party-failed",
             Self::Spotify(spotify::Error::SignedOut) => "spotify-signed-out",
             Self::Spotify(_) => "spotify-failed",
@@ -599,6 +615,55 @@ impl App {
         self.act(&fissa, action)
     }
 
+    /// Asks to spend points. `track` is the waiting track of this member
+    /// that it is for; an extra spot needs none.
+    ///
+    /// The points go, and the purchase counts, once the player says yes:
+    /// until then it shows in the view as pending. This checks what the
+    /// player will check, so a spend that cannot work fails here.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NoTrack`], [`AppError::CannotBuy`] with the reason, or
+    /// [`AppError::NotInAParty`].
+    pub fn spend(&self, what: Buy, track: Option<&str>) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        let party = fissa.party();
+        let me = self.me();
+        let buys = match (what, track) {
+            (Buy::ExtraSpot, _) => Purchase::ExtraSpot,
+            (_, None) => return Err(AppError::NoTrack),
+            (_, Some(track)) => {
+                let track = TrackId(track.to_owned());
+                what.of(party.round(&track), track)
+            }
+        };
+        market::may_buy(&party, &me, &buys, node::now()).map_err(AppError::CannotBuy)?;
+        self.act(&fissa, Action::Spend { buys })
+    }
+
+    /// Picks a track in the duel that is open. A later pick replaces an
+    /// earlier one.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::DuelClosed`] when that duel takes no votes,
+    /// [`AppError::NotInTheDuel`] or [`AppError::NotInAParty`].
+    pub fn duel_vote(&self, duel: &str, pick: &str) -> Result<(), AppError> {
+        let fissa = self.fissa()?;
+        let party = fissa.party();
+        let open = party
+            .open_duel()
+            .filter(|open| open.id.to_hex() == duel)
+            .ok_or(AppError::DuelClosed)?;
+        let pick = TrackId(pick.to_owned());
+        if pick != open.a && pick != open.b {
+            return Err(AppError::NotInTheDuel);
+        }
+        let duel = open.id;
+        self.act(&fissa, Action::DuelVote { duel, pick })
+    }
+
     /// Skips what is playing.
     ///
     /// # Errors
@@ -763,9 +828,14 @@ fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
         .ok_or(AppError::NotAMember)
 }
 
+mod market;
 #[cfg(test)]
 mod tests;
 mod view;
+
+pub use market::{
+    Buy, Contender, DuelComing, DuelView, Duels, Offer, Pending, Shop, SpendView, Tag,
+};
 
 pub use view::{
     EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Recap, RulesView,

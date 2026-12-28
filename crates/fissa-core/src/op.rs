@@ -114,6 +114,23 @@ impl Vote {
     }
 }
 
+/// What points buy. A purchase about a track names the round it is for, so
+/// it cannot land on a later stay of that track in the queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purchase {
+    /// Extra score for one's own waiting track.
+    Boost { track: TrackId, round: u32 },
+    /// One's own waiting track plays right after the current one.
+    CutTheLine { track: TrackId, round: u32 },
+    /// A duel between one's own waiting track and the one after it.
+    Duel { track: TrackId, round: u32 },
+    /// One more add this hour.
+    ExtraSpot,
+    /// One's own waiting track cannot be voted out for a while.
+    Shield { track: TrackId, round: u32 },
+}
+
 /// What a member did.
 ///
 /// A track goes through rounds. Round 0 runs until the track first plays, and
@@ -160,14 +177,41 @@ pub enum Action {
     /// under: it counts only from the member who holds that term, and only
     /// until they hand over.
     Host { term: u64, does: HostAction },
-    /// Asks to spend points. Costs nothing until a player settles it.
-    Spend { amount: u32 },
+    /// Asks to spend points on something. Costs nothing, and buys nothing,
+    /// until a player settles it. The price is fixed: see
+    /// [`Purchase::price`].
+    Spend { buys: Purchase },
     /// The player's answer to a `Spend`. Counts only from the member who
     /// holds `term`, and the first answer stands.
     SpendSettled {
         spend: Hash,
         term: u64,
         accepted: bool,
+    },
+    /// The player opened a duel between two waiting tracks: `a` was ahead of
+    /// `b` in the queue. Counts only from the member who holds `term`. Votes
+    /// are counted until `closes_at`, in microseconds on the player's clock.
+    /// `call` names the `Spend` that asked for it, if a member did.
+    DuelOpened {
+        term: u64,
+        a: TrackId,
+        b: TrackId,
+        closes_at: u64,
+        call: Option<Hash>,
+    },
+    /// A member's pick in a duel, named by the id of its `DuelOpened`. One
+    /// per member and duel; a later one replaces it.
+    DuelVote { duel: Hash, pick: TrackId },
+    /// The player closed a duel and says how it went. Counts only from the
+    /// member who holds `term`, and the first one for a duel stands. A vote
+    /// the player had not seen by then does not change it.
+    DuelClosed {
+        term: u64,
+        duel: Hash,
+        /// `None` for a tie, or when a track left the queue meanwhile.
+        winner: Option<TrackId>,
+        a_votes: u32,
+        b_votes: u32,
     },
 }
 

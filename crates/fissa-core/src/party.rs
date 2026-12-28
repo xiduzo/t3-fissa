@@ -25,15 +25,22 @@
 //! - **Points.** Everyone starts with 50. A track's owner earns each vote
 //!   others cast on it, earns its score again when it plays, and loses 5 when
 //!   the host skips it. A member's vote on their own track earns them nothing.
-//!   A spend costs points only once the player accepts it.
+//!   A spend costs points only once the player accepts it. See
+//!   [`crate::spend`] for what points buy.
+//! - **Front of the queue.** Tracks that cut the line come first, in the
+//!   order the players accepted them, then the winners of duels, in the
+//!   order the duels closed (see [`crate::duel`]), then everything else by
+//!   score.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::{Hash, VerifyingKey};
 
+use crate::duel::{self, Call, Closed, Duel, Opened};
 use crate::hosting::{hosting, Host, Hosting};
-use crate::op::{Action, Ending, HostAction, Op, Rules, TrackId, TrackInfo, Vote};
+use crate::op::{Action, Ending, HostAction, Op, Purchase, Rules, TrackId, TrackInfo, Vote};
+use crate::spend::{self, Spent, Unsettled, BOOST, SHIELD_FOR};
 
 /// What every member starts with.
 pub const STARTING_BALANCE: i64 = 50;
@@ -97,15 +104,6 @@ pub struct Player {
     pub claimed_at: u64,
 }
 
-/// A spend the player has not answered yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unsettled {
-    /// Id of the `Spend` operation.
-    pub id: Hash,
-    pub by: VerifyingKey,
-    pub amount: u32,
-}
-
 /// A track the player started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Play {
@@ -140,7 +138,24 @@ pub struct Queued {
     /// Id of the `AddTrack` the track belongs to this round.
     pub add: Hash,
     pub added_by: VerifyingKey,
+    /// Net votes, plus what was bought as boost.
     pub score: i64,
+    /// The part of the score that was bought.
+    pub boost: i64,
+    /// Why the track is at the front of the queue, if it was put there.
+    pub pinned: Option<Pinned>,
+    /// Until when the track cannot be voted out, in microseconds on the
+    /// player's clock.
+    pub shielded_until: Option<u64>,
+    /// A member bought a duel for this track and it has not happened yet.
+    pub duel_called: bool,
+}
+
+/// Why a track is at the front of the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pinned {
+    CutTheLine,
+    DuelWinner,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,12 +173,22 @@ pub struct Party {
     pub queue: Vec<Queued>,
     /// Spends waiting for the player's answer, oldest first.
     pub unsettled: Vec<Unsettled>,
+    /// The spends the players accepted, in the order they were accepted.
+    pub spent: Vec<Spent>,
+    /// Every duel, in the order the players opened them.
+    pub duels: Vec<Duel>,
+    /// The duels members bought that have not been opened, oldest first.
+    pub calls: Vec<Call>,
+    /// How many tracks started since the last duel opened.
+    pub plays_since_duel: u32,
     /// The tracks the party voted out, oldest first.
     pub dropped: Vec<Dropped>,
     /// How many votes stand, over every track and round.
     pub votes_cast: usize,
     /// When each member added the tracks that use a spot, oldest first.
     added: BTreeMap<VerifyingKey, Vec<u64>>,
+    /// When each member bought an extra spot, on their own clock.
+    extra_spots: BTreeMap<VerifyingKey, Vec<u64>>,
     rounds: BTreeMap<TrackId, u32>,
     info: BTreeMap<TrackId, TrackInfo>,
     /// Each member's standing vote on a track in its current round.
@@ -209,11 +234,22 @@ impl Party {
     }
 
     /// How many of their spots a member has used, on their own clock. A
-    /// track the party voted out gives its spot back.
+    /// track the party voted out gives its spot back, and a bought spot
+    /// raises the limit for an hour.
     #[must_use]
     pub fn spots(&self, member: &VerifyingKey, now: u64) -> Spots {
-        let limit = self.rules.spots_per_hour;
         let since = now.saturating_sub(HOUR);
+        let bought = self
+            .extra_spots
+            .get(member)
+            .into_iter()
+            .flatten()
+            .filter(|at| **at > since)
+            .count();
+        let limit = match self.rules.spots_per_hour {
+            0 => 0,
+            limit => limit.saturating_add(u32::try_from(bought).unwrap_or(u32::MAX)),
+        };
         let recent: Vec<u64> = self
             .added
             .get(member)
@@ -310,6 +346,9 @@ impl Party {
             voted_out,
             rounds,
             mut earned,
+            opened,
+            closed,
+            plays_since_duel,
         } = played(&records(&ops, &holders), &adds, &votes, &skipped);
 
         // Votes received. A vote for a round the track has not reached earns
@@ -328,30 +367,27 @@ impl Party {
 
         let standing = standing(&votes, &rounds);
 
-        let (accepted, unsettled) = spends(&ops, &holders);
-        for (member, amount) in accepted {
-            *earned.entry(member).or_default() -= amount;
+        let (spent, unsettled) = spend::settled(&ops, &holders);
+        for spent in &spent {
+            *earned.entry(spent.by).or_default() -= spent.buys.price();
         }
+        let duels = duel::duels(&opened, &closed, &ops);
 
-        let playing = plays.last().map(|play| &play.track);
-        let waiting = waiting(&adds, &votes, &rounds, playing);
         let current = |track: &TrackId| {
             let round = rounds.get(track).copied().unwrap_or_default();
             owner_of(&adds, track, round)
         };
-
-        let queue = waiting
-            .into_iter()
-            .filter_map(|(score, track)| {
-                let add = current(track)?;
-                Some(Queued {
-                    track: track.clone(),
-                    add: add.id,
-                    added_by: add.author,
-                    score,
-                })
-            })
-            .collect();
+        let playing = plays.last().map(|play| &play.track);
+        let bought = Bought::of(&spent, &duels);
+        let by_score = waiting(&adds, &votes, &rounds, playing, &bought.boosts);
+        let mut queue = queue(by_score, &bought, &rounds, current);
+        let calls = duel::calls(&spent, &opened, |track, round| {
+            rounds.get(track).copied().unwrap_or_default() == round
+                && queue.iter().any(|queued| queued.track == *track)
+        });
+        for queued in &mut queue {
+            queued.duel_called = calls.iter().any(|call| call.track == queued.track);
+        }
         let info = adds
             .keys()
             .filter_map(|track| match &current(track)?.action {
@@ -360,17 +396,8 @@ impl Party {
             })
             .collect();
 
-        let mut added: BTreeMap<VerifyingKey, Vec<u64>> = BTreeMap::new();
-        for (track, track_adds) in &adds {
-            for (add, round) in track_adds {
-                if !voted_out.contains(&(*track, *round)) {
-                    added.entry(add.author).or_default().push(add.timestamp);
-                }
-            }
-        }
-        for times in added.values_mut() {
-            times.sort_unstable();
-        }
+        let added = spots_used(&adds, &voted_out);
+        let extra_spots = spots_bought(&spent);
 
         Self {
             host,
@@ -381,9 +408,14 @@ impl Party {
             plays,
             queue,
             unsettled,
+            spent,
+            duels,
+            calls,
+            plays_since_duel,
             dropped,
             votes_cast,
             added,
+            extra_spots,
             rounds: rounds
                 .into_iter()
                 .map(|(track, round)| (track.clone(), round))
@@ -449,6 +481,123 @@ struct Played<'a> {
     /// The round each track is in now.
     rounds: BTreeMap<&'a TrackId, u32>,
     earned: BTreeMap<VerifyingKey, i64>,
+    /// The duels the players opened, in order.
+    opened: Vec<Opened<'a>>,
+    /// The first close of each duel.
+    closed: BTreeMap<Hash, Closed<'a>>,
+    plays_since_duel: u32,
+}
+
+/// When each member added the tracks that use a spot, oldest first.
+fn spots_used(
+    adds: &BTreeMap<&TrackId, Vec<(&Op, u32)>>,
+    voted_out: &BTreeSet<(&TrackId, u32)>,
+) -> BTreeMap<VerifyingKey, Vec<u64>> {
+    let mut added: BTreeMap<VerifyingKey, Vec<u64>> = BTreeMap::new();
+    for (track, track_adds) in adds {
+        for (add, round) in track_adds {
+            if !voted_out.contains(&(*track, *round)) {
+                added.entry(add.author).or_default().push(add.timestamp);
+            }
+        }
+    }
+    for times in added.values_mut() {
+        times.sort_unstable();
+    }
+    added
+}
+
+/// When each member bought an extra spot, on their own clock.
+fn spots_bought(spent: &[Spent]) -> BTreeMap<VerifyingKey, Vec<u64>> {
+    let mut bought: BTreeMap<VerifyingKey, Vec<u64>> = BTreeMap::new();
+    for spent in spent {
+        if spent.buys == Purchase::ExtraSpot {
+            bought.entry(spent.by).or_default().push(spent.spent_at);
+        }
+    }
+    bought
+}
+
+/// The queue in play order: the tracks that were put at the front, in the
+/// order they were put there, then everything else by score.
+fn queue<'a>(
+    by_score: Vec<(i64, &'a TrackId)>,
+    bought: &Bought,
+    rounds: &BTreeMap<&TrackId, u32>,
+    owner: impl Fn(&TrackId) -> Option<&'a Op>,
+) -> Vec<Queued> {
+    let place = |at: &(TrackId, u32)| bought.front.iter().position(|(pin, _)| pin == at);
+    let mut queue: Vec<(usize, Queued)> = by_score
+        .into_iter()
+        .filter_map(|(score, track)| {
+            let add = owner(track)?;
+            let at = (
+                track.clone(),
+                rounds.get(track).copied().unwrap_or_default(),
+            );
+            let place = place(&at);
+            let queued = Queued {
+                track: track.clone(),
+                add: add.id,
+                added_by: add.author,
+                score,
+                boost: bought.boosts.get(&at).copied().unwrap_or_default(),
+                pinned: place.map(|place| bought.front[place].1),
+                shielded_until: bought.shields.get(&at).copied(),
+                duel_called: false,
+            };
+            Some((place.unwrap_or(usize::MAX), queued))
+        })
+        .collect();
+    // The sort is stable, so everything not at the front keeps its order.
+    queue.sort_by_key(|(place, _)| *place);
+    queue.into_iter().map(|(_, queued)| queued).collect()
+}
+
+/// What accepted spends and decided duels do to the queue, by track and
+/// round.
+struct Bought {
+    boosts: BTreeMap<(TrackId, u32), i64>,
+    shields: BTreeMap<(TrackId, u32), u64>,
+    /// The tracks at the front of the queue, first to last.
+    front: Vec<((TrackId, u32), Pinned)>,
+}
+
+impl Bought {
+    fn of(spent: &[Spent], duels: &[Duel]) -> Self {
+        let mut bought = Self {
+            boosts: BTreeMap::new(),
+            shields: BTreeMap::new(),
+            front: Vec::new(),
+        };
+        for spent in spent {
+            match &spent.buys {
+                Purchase::Boost { track, round } => {
+                    *bought.boosts.entry((track.clone(), *round)).or_default() += BOOST;
+                }
+                Purchase::Shield { track, round } => {
+                    let until = bought.shields.entry((track.clone(), *round)).or_default();
+                    *until = (*until).max(spent.settled_at.saturating_add(SHIELD_FOR));
+                }
+                Purchase::CutTheLine { track, round } => {
+                    bought
+                        .front
+                        .push(((track.clone(), *round), Pinned::CutTheLine));
+                }
+                Purchase::Duel { .. } | Purchase::ExtraSpot => {}
+            }
+        }
+        for duel in duels {
+            let winner = duel
+                .result
+                .as_ref()
+                .and_then(|result| result.winner.clone());
+            if let (Some(winner), Some(round)) = (winner, duel.prize) {
+                bought.front.push(((winner, round), Pinned::DuelWinner));
+            }
+        }
+        bought
+    }
 }
 
 fn played<'a>(
@@ -463,6 +612,9 @@ fn played<'a>(
         voted_out: BTreeSet::new(),
         rounds: BTreeMap::new(),
         earned: BTreeMap::new(),
+        opened: Vec::new(),
+        closed: BTreeMap::new(),
+        plays_since_duel: 0,
     };
     for op in records {
         match &op.action {
@@ -491,6 +643,35 @@ fn played<'a>(
                     score: tally(cast, None),
                 });
                 *round += 1;
+                played.plays_since_duel = played.plays_since_duel.saturating_add(1);
+            }
+            Action::DuelOpened { a, b, .. } if a != b => {
+                let round = |track| played.rounds.get(track).copied().unwrap_or_default();
+                played.opened.push(Opened {
+                    op,
+                    rounds: (round(a), round(b)),
+                });
+                played.plays_since_duel = 0;
+            }
+            Action::DuelClosed { duel, winner, .. } if !played.closed.contains_key(duel) => {
+                // Only a duel that was opened before it, in the players' own
+                // order, can be closed.
+                let Some(opened) = played.opened.iter().find(|opened| opened.op.id == *duel) else {
+                    continue;
+                };
+                let Action::DuelOpened { a, b, .. } = &opened.op.action else {
+                    continue;
+                };
+                let prize = winner.as_ref().and_then(|winner| {
+                    let at_opening = match winner {
+                        winner if winner == a => opened.rounds.0,
+                        winner if winner == b => opened.rounds.1,
+                        _ => return None,
+                    };
+                    let now = played.rounds.get(winner).copied().unwrap_or_default();
+                    (now == at_opening).then_some(at_opening)
+                });
+                played.closed.insert(*duel, Closed { op, prize });
             }
             Action::TrackDropped { track, .. } => {
                 let round = played.rounds.entry(track).or_default();
@@ -568,7 +749,8 @@ fn owner_of<'a>(
         .min_by_key(|add| (add.timestamp, add.id))
 }
 
-/// The tracks that wait, in play order, each with its score.
+/// The tracks that wait, by score, each with its score: net votes plus
+/// what was bought as boost.
 ///
 /// A track waits in its current round if it was added for that round or
 /// holds a vote from it. The track that is playing does not wait.
@@ -577,6 +759,7 @@ fn waiting<'a>(
     votes: &BTreeMap<(&'a TrackId, u32), Cast<'a>>,
     rounds: &BTreeMap<&TrackId, u32>,
     playing: Option<&TrackId>,
+    boosts: &BTreeMap<(TrackId, u32), i64>,
 ) -> Vec<(i64, &'a TrackId)> {
     let mut waiting = Vec::new();
     for (track, track_adds) in adds {
@@ -595,7 +778,11 @@ fn waiting<'a>(
             .filter(|(_, (_, vote))| *vote != Vote::Cleared)
             .map(|(_, (op, _))| op.timestamp);
         if let Some(since) = add_times.chain(vote_times).min() {
-            waiting.push((Reverse(tally(cast, None)), since, *track));
+            let boost = boosts
+                .get(&((*track).clone(), round))
+                .copied()
+                .unwrap_or_default();
+            waiting.push((Reverse(tally(cast, None) + boost), since, *track));
         }
     }
     waiting.sort_unstable();
@@ -634,13 +821,16 @@ fn holders(ops: &BTreeMap<Hash, &Op>) -> BTreeMap<u64, VerifyingKey> {
     holders
 }
 
-/// Every `TrackStarted` and `TrackDropped` from the holder of its term, in
-/// the order the players wrote them.
+/// Every `TrackStarted`, `TrackDropped`, `DuelOpened` and `DuelClosed` from
+/// the holder of its term, in the order the players wrote them.
 fn records<'a>(ops: &BTreeMap<Hash, &'a Op>, holders: &BTreeMap<u64, VerifyingKey>) -> Vec<&'a Op> {
     let mut records: Vec<(u64, u64, Hash, &Op)> = ops
         .values()
         .filter_map(|op| match &op.action {
-            Action::TrackStarted { term, .. } | Action::TrackDropped { term, .. }
+            Action::TrackStarted { term, .. }
+            | Action::TrackDropped { term, .. }
+            | Action::DuelOpened { term, .. }
+            | Action::DuelClosed { term, .. }
                 if holders.get(term) == Some(&op.author) =>
             {
                 Some((*term, op.seq, op.id, *op))
@@ -724,52 +914,6 @@ fn player(ops: &BTreeMap<Hash, &Op>, holders: &BTreeMap<u64, VerifyingKey>) -> O
         term: *term,
         claimed_at: claim.timestamp,
     })
-}
-
-/// Spends by what the player said: the accepted ones as who pays and how
-/// much, and the ones still waiting for an answer.
-fn spends(
-    ops: &BTreeMap<Hash, &Op>,
-    holders: &BTreeMap<u64, VerifyingKey>,
-) -> (Vec<(VerifyingKey, i64)>, Vec<Unsettled>) {
-    let mut answers: Vec<(u64, u64, Hash, Hash, bool)> = ops
-        .values()
-        .filter_map(|op| match op.action {
-            Action::SpendSettled {
-                spend,
-                term,
-                accepted,
-            } if holders.get(&term) == Some(&op.author) => {
-                Some((term, op.seq, op.id, spend, accepted))
-            }
-            _ => None,
-        })
-        .collect();
-    answers.sort_unstable();
-
-    let mut settled: BTreeMap<Hash, bool> = BTreeMap::new();
-    for (_, _, _, spend, accepted) in answers {
-        settled.entry(spend).or_insert(accepted);
-    }
-
-    let mut accepted = Vec::new();
-    let mut waiting = Vec::new();
-    for op in ops.values() {
-        let Action::Spend { amount } = op.action else {
-            continue;
-        };
-        match settled.get(&op.id) {
-            Some(true) => accepted.push((op.author, i64::from(amount))),
-            Some(false) => {}
-            None => waiting.push((op.timestamp, op.id, op.author, amount)),
-        }
-    }
-    waiting.sort_unstable();
-    let unsettled = waiting
-        .into_iter()
-        .map(|(_, id, by, amount)| Unsettled { id, by, amount })
-        .collect();
-    (accepted, unsettled)
 }
 
 #[cfg(test)]
