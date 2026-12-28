@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use fissa_core::{TrackId, TrackInfo, Vote};
 
+use std::path::PathBuf;
+
 use super::*;
 
 /// A port nothing listens on right now.
@@ -26,6 +28,7 @@ pub(crate) fn on_this_machine() -> (Config, SocketAddr) {
             bind_port_v6: free_port(),
         },
         mdns: false,
+        store: None,
     };
     (config, (Ipv4Addr::LOCALHOST, port).into())
 }
@@ -149,6 +152,7 @@ async fn device_on_the_network(network_id: [u8; 32]) -> Node {
         network_id,
         bind: IrohConfig::default(),
         mdns: true,
+        store: None,
     };
     Node::start(SigningKey::generate(), config)
         .await
@@ -173,4 +177,74 @@ async fn two_devices_find_each_other_without_an_address() {
     })
     .await;
     assert_eq!(seen, at_host.party());
+}
+
+/// An empty folder for one test, removed again when the test is done.
+pub(crate) struct Folder(pub(crate) PathBuf);
+
+impl Folder {
+    pub(crate) fn new() -> Self {
+        let name = format!(
+            "fissa-test-{}",
+            SigningKey::generate().verifying_key().to_hex()
+        );
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&path).expect("a folder for the test");
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_restarts_keeps_its_party_and_continues_its_log() {
+    let folder = Folder::new();
+    let key = SigningKey::generate();
+    let topic = Topic::from([4; 32]);
+    let roster = Roster::new(key.verifying_key());
+    let start = || async {
+        let (mut config, _) = on_this_machine();
+        config.store = Some(folder.0.join("fissa.sqlite"));
+        Node::start(key.clone(), config)
+            .await
+            .expect("the device starts")
+    };
+
+    let before = {
+        let node = start().await;
+        let fissa = node.join(topic, roster.clone()).await.expect("joins");
+        fissa.act(add("first")).await.expect("adds a track");
+        fissa.act(add("second")).await.expect("adds a track");
+        fissa.party()
+    };
+
+    let node = start().await;
+    let fissa = node.join(topic, roster).await.expect("joins again");
+    assert_eq!(fissa.party(), before, "the party is as it was left");
+    let third = fissa.act(add("third")).await.expect("the log continues");
+    assert_eq!(
+        third.seq, 2,
+        "after the two entries from before the restart"
+    );
+    assert_eq!(fissa.party().queue.len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_and_joining_again_keeps_the_party() {
+    let (node, _) = device().await;
+    let topic = Topic::from([5; 32]);
+    let roster = Roster::new(node.id());
+    let first = node.join(topic, roster.clone()).await.expect("joins");
+    first.act(add("first")).await.expect("adds a track");
+    drop(first);
+
+    let again = node.join(topic, roster).await.expect("joins again");
+
+    assert_eq!(again.party().queue.len(), 1);
+    again.act(add("second")).await.expect("the log continues");
+    assert_eq!(again.party().queue.len(), 2);
 }

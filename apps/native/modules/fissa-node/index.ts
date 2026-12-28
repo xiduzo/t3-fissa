@@ -103,9 +103,15 @@ async function call<T>(op: string, request?: object): Promise<T> {
  * Starts the node, or says who this device is when it already runs. Keep the
  * returned secret in secure storage and pass it back on the next launch, so
  * the device stays the same member.
+ *
+ * `dataDir` is a folder of the app's own, as a plain path. The node keeps the
+ * party there, so the device is still in it after a restart.
  */
-export function start(secret: string | null): Promise<{ me: string; secret: string }> {
-  return call("start", secret === null ? {} : { secret });
+export function start(
+  secret: string | null,
+  dataDir: string,
+): Promise<{ me: string; secret: string }> {
+  return call("start", secret === null ? { dataDir } : { secret, dataDir });
 }
 
 /** Moves whenever `view()` may show something new. Cheap: poll it. */

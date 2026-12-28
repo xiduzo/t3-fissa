@@ -7,11 +7,13 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fissa_core::{wire, Action, Op, Party, Roster};
 use futures_util::StreamExt;
+use p2panda_core::operation::AnyOperation;
 use p2panda_core::{Body, Hash, Operation, SeqNum, SigningKey, Topic, VerifyingKey};
 use p2panda_net::addrs::{NodeInfo, TrustedTransportInfo};
 use p2panda_net::iroh_endpoint::{EndpointAddr, IrohConfig};
@@ -19,6 +21,8 @@ use p2panda_net::iroh_mdns::MdnsDiscoveryMode;
 use p2panda_net::sync::SyncHandle;
 use p2panda_net::utils::from_verifying_key;
 use p2panda_net::{AddressBook, Discovery, Endpoint, Gossip, LogSync, MdnsDiscovery};
+use p2panda_store::logs::LogStore;
+use p2panda_store::topics::TopicStore;
 use p2panda_store::{SqliteStore, SqliteStoreBuilder};
 use p2panda_stream::ingest::{ingest_operation, IngestResult, OooBuffer};
 use p2panda_sync::protocols::TopicLogSyncEvent;
@@ -36,6 +40,10 @@ pub enum Error {
     Write(String),
 }
 
+fn store(error: impl Display) -> Error {
+    Error::Store(error.to_string())
+}
+
 fn network(error: impl Display) -> Error {
     Error::Network(error.to_string())
 }
@@ -47,6 +55,9 @@ pub struct Config {
     pub bind: IrohConfig,
     /// Announce this device on the local network and look for others.
     pub mdns: bool,
+    /// The file that holds every entry this device has. `None` keeps them
+    /// in memory: a party then does not survive a restart of the app.
+    pub store: Option<PathBuf>,
 }
 
 /// A device and its connections. Keep it for as long as the app runs:
@@ -66,17 +77,19 @@ pub struct Node {
 impl Node {
     /// Starts the device's network.
     ///
-    /// Entries are kept in memory for now, so a party does not survive a
-    /// restart of the app.
-    ///
     /// # Errors
     ///
     /// When a port cannot be bound or a part of the network fails to start.
     pub async fn start(key: SigningKey, config: Config) -> Result<Self, Error> {
-        let store = SqliteStoreBuilder::memory()
-            .build()
-            .await
-            .map_err(|error| Error::Store(error.to_string()))?;
+        let store = match &config.store {
+            Some(file) => {
+                SqliteStoreBuilder::new().database_url(&format!("sqlite://{}", file.display()))
+            }
+            None => SqliteStoreBuilder::memory(),
+        }
+        .build()
+        .await
+        .map_err(store)?;
         let address_book = AddressBook::builder()
             .store(store.clone())
             .spawn()
@@ -156,15 +169,50 @@ impl Node {
             .map_err(network)
     }
 
+    /// What this device already holds of a party, and the last entry of its
+    /// own log there: from an earlier join, or from before the app restarted.
+    /// Without it, the next action would start the device's log again and
+    /// fork it.
+    async fn stored(&self, topic: &Topic) -> Result<(State, Option<(SeqNum, Hash)>), Error> {
+        let me = self.key.verifying_key();
+        let mut state = State::default();
+        let mut head: Option<(SeqNum, Hash)> = None;
+        let logs: BTreeMap<VerifyingKey, Vec<Topic>> = TopicStore::resolve(&self.store, topic)
+            .await
+            .map_err(store)?;
+        for (author, log_ids) in logs {
+            for log_id in log_ids {
+                let mut entries = LogStore::<AnyOperation, _, Topic, _, _>::log_entries(
+                    &self.store,
+                    &author,
+                    &log_id,
+                    None,
+                    None,
+                )
+                .map_err(store)?;
+                while let Some(entry) = entries.next().await {
+                    let entry = entry.map_err(store)?;
+                    let at = (entry.entry.header.seq_num, entry.entry.hash);
+                    if author == me && head.is_none_or(|(seq, _)| at.0 > seq) {
+                        head = Some(at);
+                    }
+                    state.read(&entry.bytes, entry.entry.body.as_ref().map(Body::as_bytes));
+                }
+            }
+        }
+        Ok((state, head))
+    }
+
     /// Joins a party and starts syncing it with every device that has it.
     ///
     /// # Errors
     ///
-    /// When sync for the topic cannot be started.
+    /// When the store cannot be read or sync for the topic cannot be started.
     pub async fn join(&self, topic: Topic, roster: Roster) -> Result<Fissa, Error> {
+        let (state, head) = self.stored(&topic).await?;
         let handle = self.sync.stream(topic, true).await.map_err(network)?;
         let mut events = handle.subscribe().await.map_err(network)?;
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(state));
         let (changed, _) = watch::channel(0);
 
         let receiver = tokio::spawn({
@@ -216,7 +264,7 @@ impl Node {
             store: self.store.clone(),
             roster,
             handle,
-            head: tokio::sync::Mutex::new(None),
+            head: tokio::sync::Mutex::new(head),
             state,
             changed,
             receiver,
@@ -235,7 +283,13 @@ impl State {
     /// does not know stays in the store, and is passed on, but is not folded.
     fn take(&mut self, entry: &Operation) {
         let body = entry.body.as_ref().map(Body::as_bytes);
-        if let Ok(op) = wire::read(&entry.header.encode(), body) {
+        self.read(&entry.header.encode(), body);
+    }
+
+    /// The same, from the bytes of a header. The signature is checked again:
+    /// what is on disk is trusted no more than what came over the network.
+    fn read(&mut self, header: &[u8], body: Option<&[u8]>) {
+        if let Ok(op) = wire::read(header, body) {
             self.ops.insert(op.id, op);
         }
     }

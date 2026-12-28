@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::node::tests::on_this_machine;
+use crate::node::tests::{on_this_machine, Folder};
 
 /// An app on this machine, and where to reach it.
 fn app() -> (App, SocketAddr) {
@@ -11,6 +11,7 @@ fn app() -> (App, SocketAddr) {
         network_id: config.network_id,
         bind: config.bind,
         mdns: config.mdns,
+        data: None,
     })
     .expect("the app starts");
     (app, address)
@@ -183,4 +184,42 @@ fn signing_in_to_search_does_not_make_a_device_the_player() {
     assert!(app.view().may_play, "a refresh keeps the choice");
     app.sign_in("a-newer-token", None, Some(false));
     assert!(!app.view().may_play);
+}
+
+#[test]
+fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
+    let folder = Folder::new();
+    let start = |secret| {
+        let (config, _) = on_this_machine();
+        App::start(Settings {
+            secret,
+            network_id: config.network_id,
+            bind: config.bind,
+            mdns: config.mdns,
+            data: Some(folder.0.clone()),
+        })
+        .expect("the app starts")
+    };
+
+    let (secret, before) = {
+        let app = start(None);
+        app.host().expect("the party starts");
+        app.add(song("a")).expect("a track is added");
+        (app.secret(), app.view())
+    };
+
+    let app = start(Some(secret));
+    let after = app.view();
+    assert_eq!(after.me, before.me);
+    assert_eq!(after.invite, before.invite, "back in the party");
+    assert_eq!(after.queue, before.queue);
+    app.vote("a", Vote::Up).expect("the device can still act");
+
+    app.leave();
+    drop(app);
+    assert_eq!(
+        start(Some(secret)).view().invite,
+        None,
+        "leaving is remembered too"
+    );
 }

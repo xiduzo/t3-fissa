@@ -6,7 +6,7 @@
 //!
 //! Request shapes follow the Web API reference as read on 28 December 2026.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use fissa_core::TrackId;
@@ -17,10 +17,13 @@ use thiserror::Error;
 const API: &str = "https://api.spotify.com/v1";
 const ACCOUNTS: &str = "https://accounts.spotify.com";
 
-/// One HTTP client for the process. It trusts the certificate authorities
-/// compiled into the app (Mozilla's list) and uses its own crypto, so it
-/// asks nothing of the phone's operating system.
-static HTTPS: LazyLock<reqwest::Client> = LazyLock::new(|| {
+/// An HTTP client that trusts the certificate authorities compiled into the
+/// app (Mozilla's list) and uses its own crypto, so it asks nothing of the
+/// phone's operating system.
+///
+/// One per [`Spotify`], not one for the process: a client keeps connections
+/// open on the runtime that made them, and must not outlive it.
+fn https() -> reqwest::Client {
     let roots = rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     // rustls marks ring as deprecated because it has no post-quantum key
     // exchange. It stays for now: it is what iroh already links, and it
@@ -36,7 +39,7 @@ static HTTPS: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .tls_backend_preconfigured(tls)
         .build()
         .expect("a TLS configuration reqwest accepts")
-});
+}
 
 /// Spotify returns at most this many search results per request.
 pub const SEARCH_LIMIT: u8 = 10;
@@ -117,7 +120,7 @@ impl Spotify {
     #[must_use]
     pub fn at(api: impl Into<String>, access_token: impl Into<String>) -> Self {
         Self {
-            http: HTTPS.clone(),
+            http: https(),
             api: api.into(),
             token: access_token.into(),
         }
@@ -236,7 +239,7 @@ pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, Err
 }
 
 async fn refresh_at(accounts: &str, client_id: &str, refresh_token: &str) -> Result<Tokens, Error> {
-    let response = HTTPS
+    let response = https()
         .post(format!("{accounts}/api/token"))
         .form(&[
             ("grant_type", "refresh_token"),

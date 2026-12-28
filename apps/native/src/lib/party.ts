@@ -1,6 +1,7 @@
 // The party as the screens see it: start the node once, then poll its
 // version and fetch a new view when the number has moved.
 
+import { Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import * as fissa from "fissa-node";
 import { useSyncExternalStore } from "react";
@@ -14,7 +15,10 @@ let starting: Promise<void> | undefined;
 export function startNode(): Promise<void> {
   starting ??= (async () => {
     const kept = await SecureStore.getItemAsync(SECRET);
-    const { secret } = await fissa.start(kept);
+    // The node wants a path, not a file:// address.
+    const documents = decodeURIComponent(Paths.document.uri.replace(/^file:\/\//, ""));
+    const dataDir = `${documents.replace(/\/$/, "")}/fissa`;
+    const { secret } = await fissa.start(kept, dataDir);
     if (secret !== kept) {
       await SecureStore.setItemAsync(SECRET, secret);
     }

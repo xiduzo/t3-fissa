@@ -9,13 +9,13 @@ This branch (`rebuild`) is a ground-up rewrite with no server of ours. The phone
 Early, but it runs. What exists:
 
 - `crates/fissa-core`: the party model (queue, rounds, player lease, plays, roles, points), the player's decisions and the signed wire format, with tests. Builds for WebAssembly.
-- `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, and the `App` the screens talk to.
+- `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, storage that survives a restart, and the `App` the screens talk to.
 - `crates/fissa-mobile`: the door from the app into the node, for iOS and Android.
 - `apps/native`: the Expo app. It hosts or joins a party by invite, shows what plays and the queue, votes, searches Spotify and adds tracks.
 
-What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live.
+What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live; and the app starting on an Android emulator and joining by invite link.
 
-Not there yet: nothing has run on a real phone or on Android (the Android library compiles; the app has not been built), nobody has signed in to Spotify from the app or played a track on a real account, a party does not survive an app restart, and there is no Bluetooth link.
+Not there yet: nothing has run on a real phone, nobody has signed in to Spotify from the app or played a track on a real account, two phones have not found each other on a real Wi-Fi network, and there is no Bluetooth link.
 
 ## Layout
 
@@ -34,7 +34,7 @@ scripts/
   gates.sh       every check a change has to pass
 ```
 
-Still to come: storage that survives a restart, the Bluetooth link, roles and hand-over, and `apps/site` (the website, on GitHub Pages).
+Still to come: the Bluetooth link, roles and hand-over, store builds, and `apps/site` (the website, on GitHub Pages).
 
 ## Working on it
 

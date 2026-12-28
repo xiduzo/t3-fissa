@@ -73,6 +73,8 @@ struct Start {
     secret: Option<String>,
     /// Look for other devices on the local network. On by default.
     mdns: Option<bool>,
+    /// A folder of the app's own, where the party is kept across restarts.
+    data_dir: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +201,7 @@ fn start(request: &Start) -> Result<Value, Fault> {
         let secret = request.secret.as_deref().map(unhex).transpose()?;
         let mut settings = Settings::for_the_app(secret);
         settings.mdns = request.mdns.unwrap_or(true);
+        settings.data = request.data_dir.as_deref().map(Into::into);
         let app = Arc::new(App::start(settings)?);
         *running = Some(Arc::clone(&app));
         app

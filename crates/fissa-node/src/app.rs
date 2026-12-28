@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -101,6 +102,10 @@ pub struct Settings {
     pub network_id: [u8; 32],
     pub bind: IrohConfig,
     pub mdns: bool,
+    /// A folder of the app's own, where the device keeps its entries and
+    /// which party it is in. `None` keeps both in memory: a restart then
+    /// leaves the party.
+    pub data: Option<PathBuf>,
 }
 
 impl Settings {
@@ -113,6 +118,7 @@ impl Settings {
             network_id: *Hash::digest(NETWORK).as_bytes(),
             bind: IrohConfig::default(),
             mdns: true,
+            data: None,
         }
     }
 }
@@ -228,6 +234,8 @@ pub struct App {
     stopped: Arc<Mutex<Option<String>>>,
     /// Counts changes that are not changes to the party.
     local: Arc<AtomicU64>,
+    /// Where the invite of the party this device is in is kept.
+    party_file: Option<PathBuf>,
     // Last: the node's tasks run on it, so it has to outlive them.
     runtime: Runtime,
 }
@@ -252,15 +260,23 @@ impl App {
         let key = settings.secret.map_or_else(SigningKey::generate, |secret| {
             SigningKey::from_bytes(&secret)
         });
+        if let Some(folder) = &settings.data {
+            std::fs::create_dir_all(folder).map_err(|error| AppError::Start(error.to_string()))?;
+        }
         let config = Config {
             network_id: settings.network_id,
             bind: settings.bind,
             mdns: settings.mdns,
+            store: settings
+                .data
+                .as_ref()
+                .map(|folder| folder.join("fissa.sqlite")),
         };
+        let party_file = settings.data.map(|folder| folder.join("party"));
         let node = runtime
             .block_on(Node::start(key.clone(), config))
             .map_err(|error| AppError::Start(error.to_string()))?;
-        Ok(Self {
+        let app = Self {
             key,
             node,
             joined: Mutex::new(None),
@@ -268,8 +284,20 @@ impl App {
             may_play: AtomicBool::new(false),
             stopped: Arc::default(),
             local: Arc::default(),
+            party_file,
             runtime,
-        })
+        };
+        // Back into the party the device was in when the app last ran. A file
+        // that no longer reads as an invite is not worth failing the start for.
+        let kept = app
+            .party_file
+            .as_ref()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| text.parse::<Invite>().ok());
+        if let Some(invite) = kept {
+            app.join(&invite)?;
+        }
+        Ok(app)
     }
 
     /// The member this device is.
@@ -333,6 +361,10 @@ impl App {
         });
         self.play(joined.as_mut());
         drop(joined);
+        if let Some(file) = &self.party_file {
+            // Best effort: without the file a restart leaves the party.
+            let _ = std::fs::write(file, invite.to_string());
+        }
         self.changed();
         Ok(())
     }
@@ -340,6 +372,9 @@ impl App {
     pub fn leave(&self) {
         let left = locked(&self.joined).take();
         self.retire(left);
+        if let Some(file) = &self.party_file {
+            let _ = std::fs::remove_file(file);
+        }
         *locked(&self.stopped) = None;
         self.changed();
     }
