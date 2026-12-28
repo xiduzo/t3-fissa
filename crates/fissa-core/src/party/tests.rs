@@ -360,3 +360,20 @@ fn a_track_is_shown_as_its_owner_added_it() {
     );
     assert_eq!(party.info(&track("ghost")), None, "nobody added it");
 }
+
+#[test]
+fn a_member_sees_their_own_vote_for_the_current_round_only() {
+    let (ann, bo) = (Member::new(), Member::new());
+    let mut ops = vec![ann.add("song"), ann.add("other"), bo.up("song")];
+    let roster = Roster::new(ann.key);
+
+    let party = Party::fold(&roster, &ops);
+
+    assert_eq!(party.vote(&bo.key, &track("song")), Some(Vote::Up));
+    assert_eq!(party.vote(&ann.key, &track("song")), None);
+
+    ops.extend([ann.claim(1), ann.started("song", 1)]);
+    let party = Party::fold(&roster, &ops);
+
+    assert_eq!(party.vote(&bo.key, &track("song")), None, "a new round");
+}

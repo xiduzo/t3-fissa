@@ -13,9 +13,9 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// A device on this machine, and where to reach it. mDNS is off: the test
-/// hands the address over, as an invite would.
-pub(crate) async fn device() -> (Node, SocketAddr) {
+/// Settings for a device on this machine, and where to reach it. mDNS is
+/// off: the test hands the address over, as an invite would.
+pub(crate) fn on_this_machine() -> (Config, SocketAddr) {
     let port = free_port();
     let config = Config {
         network_id: [7; 32],
@@ -27,10 +27,16 @@ pub(crate) async fn device() -> (Node, SocketAddr) {
         },
         mdns: false,
     };
+    (config, (Ipv4Addr::LOCALHOST, port).into())
+}
+
+/// A device on this machine, and where to reach it.
+pub(crate) async fn device() -> (Node, SocketAddr) {
+    let (config, address) = on_this_machine();
     let node = Node::start(SigningKey::generate(), config)
         .await
         .expect("the device starts");
-    (node, (Ipv4Addr::LOCALHOST, port).into())
+    (node, address)
 }
 
 /// Waits until the party looks as asked, or gives up after half a minute.

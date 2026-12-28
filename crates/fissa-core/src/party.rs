@@ -85,6 +85,8 @@ pub struct Party {
     pub unsettled: Vec<Unsettled>,
     rounds: BTreeMap<TrackId, u32>,
     info: BTreeMap<TrackId, TrackInfo>,
+    /// Each member's standing vote on a track in its current round.
+    standing: BTreeMap<(TrackId, VerifyingKey), Vote>,
     earned: BTreeMap<VerifyingKey, i64>,
 }
 
@@ -111,6 +113,12 @@ impl Party {
     #[must_use]
     pub fn info(&self, track: &TrackId) -> Option<&TrackInfo> {
         self.info.get(track)
+    }
+
+    /// A member's vote on a track in its current round, if they have one.
+    #[must_use]
+    pub fn vote(&self, member: &VerifyingKey, track: &TrackId) -> Option<Vote> {
+        self.standing.get(&(track.clone(), *member)).copied()
     }
 
     /// A member's points.
@@ -198,6 +206,8 @@ impl Party {
             }
         }
 
+        let standing = standing(&votes, &rounds);
+
         let (accepted, unsettled) = spends(&ops, &holders);
         for (member, amount) in accepted {
             *earned.entry(member).or_default() -= amount;
@@ -227,6 +237,7 @@ impl Party {
                 .map(|(track, round)| (track.clone(), round))
                 .collect(),
             info,
+            standing,
             earned,
         }
     }
@@ -266,6 +277,22 @@ fn waiting<'a>(
     waiting
         .into_iter()
         .map(|(Reverse(score), _, track)| (score, track))
+        .collect()
+}
+
+/// Each member's standing vote on a track in its current round.
+fn standing(
+    votes: &BTreeMap<(&TrackId, u32), Cast>,
+    rounds: &BTreeMap<&TrackId, u32>,
+) -> BTreeMap<(TrackId, VerifyingKey), Vote> {
+    votes
+        .iter()
+        .filter(|((track, round), _)| *round == rounds.get(track).copied().unwrap_or_default())
+        .flat_map(|((track, _), cast)| {
+            cast.iter()
+                .filter(|(_, (_, vote))| *vote != Vote::Cleared)
+                .map(|(voter, (_, vote))| (((*track).clone(), *voter), *vote))
+        })
         .collect()
 }
 
