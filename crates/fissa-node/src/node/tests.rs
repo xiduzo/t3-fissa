@@ -135,3 +135,36 @@ async fn a_device_that_joins_late_catches_up() {
     .await;
     assert_eq!(seen, at_host.party());
 }
+
+/// A device that listens on every interface and announces itself by mDNS,
+/// as the app does.
+async fn device_on_the_network(network_id: [u8; 32]) -> Node {
+    let config = Config {
+        network_id,
+        bind: IrohConfig::default(),
+        mdns: true,
+    };
+    Node::start(SigningKey::generate(), config)
+        .await
+        .expect("the device starts")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_find_each_other_without_an_address() {
+    // A network of its own, so a real Fissa on this Wi-Fi is not in the test.
+    let network_id = *Hash::digest(format!("test {}", now())).as_bytes();
+    let host = device_on_the_network(network_id).await;
+    let guest = device_on_the_network(network_id).await;
+    let topic = Topic::from([3; 32]);
+    let roster = Roster::new(host.id());
+    let at_host = host.join(topic, roster.clone()).await.expect("host joins");
+    let at_guest = guest.join(topic, roster).await.expect("guest joins");
+
+    at_host.act(add(SONG)).await.expect("the host adds a track");
+
+    let seen = eventually(&at_guest, "the guest sees the host's track", |party| {
+        party.queue.len() == 1
+    })
+    .await;
+    assert_eq!(seen, at_host.party());
+}
