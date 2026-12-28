@@ -17,7 +17,7 @@ use std::panic::catch_unwind;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fissa_core::{Ending, TrackId, Vote};
-use fissa_node::app::{App, AppError, Invite, RulesView, Settings};
+use fissa_node::app::{App, AppError, Buy, Invite, RulesView, Settings};
 use fissa_node::spotify::Track;
 use p2panda_core::VerifyingKey;
 use serde::de::DeserializeOwned;
@@ -147,6 +147,21 @@ struct OfTrack {
 #[derive(Deserialize)]
 struct OfMember {
     member: String,
+}
+
+#[derive(Deserialize)]
+struct Spend {
+    what: Buy,
+    /// The waiting track it is for. An extra spot needs none.
+    track: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DuelVote {
+    /// The id of the open duel, from the view.
+    duel: String,
+    /// The id of one of its two tracks.
+    pick: String,
 }
 
 /// How to end the party. Absent `how` calls the ending off.
@@ -318,6 +333,14 @@ fn told(op: &str, request: Option<&str>) -> Result<(), Fault> {
             app()?.vote(&cast.track, cast.vote)?;
         }
         "skip" => app()?.skip()?,
+        "spend" => {
+            let spend: Spend = read(request)?;
+            app()?.spend(spend.what, spend.track.as_deref())?;
+        }
+        "duelVote" => {
+            let vote: DuelVote = read(request)?;
+            app()?.duel_vote(&vote.duel, &vote.pick)?;
+        }
         "know" => {
             let know: Know = read(request)?;
             let peer: VerifyingKey = know

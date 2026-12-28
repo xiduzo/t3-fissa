@@ -5,6 +5,58 @@ fn answer(op: &str, request: Option<Value>) -> Value {
     serde_json::from_str(&call(op, request.as_deref())).expect("an answer is JSON")
 }
 
+/// Spending and duels, in a party of one where `track` waits and nobody
+/// plays: a spend is sent and waits for a player.
+fn the_shop_through_the_door(track: &str) {
+    let boost = json!({ "what": "boost", "track": track });
+    assert_eq!(answer("spend", Some(boost)), json!({ "value": null }));
+    assert_eq!(
+        answer("spend", Some(json!({ "what": "extraSpot" }))),
+        json!({ "value": null })
+    );
+    assert_eq!(
+        answer("spend", Some(json!({ "what": "shield" })))["code"],
+        "no-track"
+    );
+    assert_eq!(
+        answer("spend", Some(json!({ "what": "duel", "track": track })))["code"],
+        "nothing-after"
+    );
+    assert_eq!(
+        answer("spend", Some(json!({ "what": "everything" })))["code"],
+        "bad-request"
+    );
+    assert_eq!(
+        answer("duelVote", Some(json!({ "duel": "none", "pick": track })))["code"],
+        "duel-closed"
+    );
+
+    let view = &answer("view", None)["value"];
+    assert_eq!(
+        view["shop"]["pending"][0],
+        json!({ "id": view["shop"]["pending"][0]["id"], "what": "boost", "price": 10, "track": track })
+    );
+    assert_eq!(view["shop"]["pending"][1]["what"], "extraSpot");
+    assert_eq!(view["shop"]["spends"], json!([]));
+    let cut = &view["shop"]["offers"][1];
+    assert_eq!(
+        (&cut["what"], &cut["price"]),
+        (&json!("cutTheLine"), &json!(40))
+    );
+    assert_eq!(cut["available"], false, "25 of the 50 points are promised");
+    assert_eq!(cut["whyNot"], "not-enough-points");
+    assert_eq!(view["queue"][0]["tags"], json!([]));
+    assert_eq!(view["queue"][0]["boost"], 0);
+    assert_eq!(view["duels"]["open"], Value::Null);
+    assert_eq!(
+        view["duels"]["coming"],
+        Value::Null,
+        "one waiting track has nothing to duel"
+    );
+    assert_eq!(view["duels"]["last"], Value::Null);
+    assert_eq!(view["duels"]["streak"], 0);
+}
+
 /// The node is one per process, so everything that needs it is one test.
 #[test]
 fn a_party_through_the_door() {
@@ -59,6 +111,8 @@ fn a_party_through_the_door() {
     assert_eq!(view["members"][0]["isMe"], true);
     assert_eq!(view["rules"]["spotsPerHour"], 5);
     assert_eq!(view["spots"]["used"], 1);
+
+    the_shop_through_the_door("4uLU6hMCjMI75M1A2tKUQC");
 
     let rules = json!({
         "name": "Balcony", "spotsPerHour": 3, "skipAt": -2, "duelEvery": null, "explicit": true
