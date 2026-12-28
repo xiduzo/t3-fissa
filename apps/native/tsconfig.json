@@ -8,6 +8,9 @@
       ],
       "@/assets/*": [
         "./assets/*"
+      ],
+      "fissa-node": [
+        "./modules/fissa-node"
       ]
     }
   },

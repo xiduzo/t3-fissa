@@ -1,0 +1,143 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+group = 'com.fissa.node'
+version = '1.0.0'
+
+def expoModulesCorePlugin = new File(project(":expo-modules-core").projectDir.absolutePath, "ExpoModulesCorePlugin.gradle")
+apply from: expoModulesCorePlugin
+applyKotlinExpoModulesCorePlugin()
+useCoreDependencies()
+useDefaultAndroidSdkVersions()
+
+// ---------------------------------------------------------------------------
+// The Rust half.
+//
+// `crates/fissa-mobile` is compiled here rather than checked in as a binary: a
+// 20 MB artefact per ABI in git would be four copies of something the source
+// already describes, and it would go stale silently the first time anyone edits
+// the crate. The cost is that a phone build needs a Rust toolchain, so this
+// task says so plainly when it is missing rather than failing inside cargo.
+//
+// Debug builds do one ABI (whatever the connected device is, in practice
+// arm64); release builds do all three. A four-minute cargo build per ABI on
+// every `assembleDebug` is how a native module becomes the thing everyone
+// dreads touching.
+// ---------------------------------------------------------------------------
+def crateDir = file("$projectDir/../../../../../crates/fissa-mobile")
+def jniDir = file("$buildDir/rustJniLibs")
+
+// Cargo target triple → the ABI directory Android expects, and the NDK's clang
+// prefix, which differs from the triple for 32-bit ARM and nowhere else.
+// Maps rather than lists because Groovy closures cannot destructure a pair.
+def rustTargets = [
+    "aarch64-linux-android"   : [abi: "arm64-v8a",   clang: "aarch64-linux-android"],
+    "armv7-linux-androideabi" : [abi: "armeabi-v7a", clang: "armv7a-linux-androideabi"],
+    "x86_64-linux-android"    : [abi: "x86_64",      clang: "x86_64-linux-android"],
+]
+
+// The floor the NDK's clang wrappers exist for. Below it the failure reads as a
+// missing compiler, which sends people looking in the wrong place.
+def rustApi = 24
+
+tasks.register("buildRustLibs") {
+    description = "Cross-compiles crates/fissa-mobile into jniLibs"
+    outputs.dir(jniDir)
+    // Always run, and let cargo decide what is fresh. With an output and no
+    // input Gradle ran this once and packaged that library from then on,
+    // whatever changed in Rust. The podspec does the same for iOS.
+    outputs.upToDateWhen { false }
+
+    doLast {
+        // Gradle's PATH is whatever spawned the daemon, which on a CI builder
+        // (EAS installs rustup in a pre-install hook) does not include
+        // ~/.cargo/bin — the login-shell profile rustup edits never ran. So
+        // look there explicitly instead of trusting PATH alone.
+        def cargoBin = "${System.getProperty('user.home')}/.cargo/bin"
+        def onPath = ["sh", "-c", "command -v cargo"].execute()
+        onPath.waitFor()
+        def cargoExe = onPath.exitValue() == 0 ? "cargo" : "$cargoBin/cargo"
+        if (onPath.exitValue() != 0 && !file("$cargoBin/cargo").exists()) {
+            throw new GradleException(
+                "fissa-node needs a Rust toolchain to build, and cargo is not on PATH.\n" +
+                "Install it with: curl https://sh.rustup.rs -sSf | sh\n" +
+                "Then: rustup target add " + rustTargets.keySet().join(" "))
+        }
+
+        def ndk = System.getenv("ANDROID_NDK_HOME") ?: android.ndkDirectory?.absolutePath
+        if (ndk == null || !file(ndk).exists()) {
+            throw new GradleException("fissa-node needs the Android NDK; set ANDROID_NDK_HOME.")
+        }
+        def hostTag = System.getProperty("os.name").toLowerCase().contains("mac")
+            ? "darwin-x86_64" : "linux-x86_64"
+        def toolchain = "$ndk/toolchains/llvm/prebuilt/$hostTag/bin"
+
+        // Release does every ABI the app builds; debug does only arm64, because
+        // a debug build is a device in someone's hand and never a store upload.
+        // The ABI list defers to `reactNativeArchitectures` so the Rust set can
+        // never drift from the RN set — a lib present for an ABI the app lacks
+        // is dead weight, and one absent for an ABI the app ships is a crash at
+        // `System.loadLibrary`. Store builds pin it to arm64-v8a (eas.json):
+        // three cross-compiles of the p2panda stack do not fit a CI build cap,
+        // and a phone that runs this workload is not a 32-bit phone.
+        def archs = (findProperty("reactNativeArchitectures") ?: "arm64-v8a")
+            .toString().split(",")*.trim()
+        def release = gradle.startParameter.taskNames.any { it.toLowerCase().contains("release") }
+        def wanted = release
+            ? rustTargets.findAll { it.value.abi in archs }
+            : rustTargets.subMap(["aarch64-linux-android"])
+
+        wanted.each { triple, spec ->
+            def cc = "$toolchain/${spec.clang}${rustApi}-clang"
+            def env = [
+                "CARGO_TARGET_${triple.toUpperCase().replace('-', '_')}_LINKER=$cc",
+                // Google Play requires libraries that load on 16 KB pages.
+                "CARGO_TARGET_${triple.toUpperCase().replace('-', '_')}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384",
+                "CC_${triple}=$cc",
+                "AR_${triple}=$toolchain/llvm-ar",
+                "PATH=$cargoBin:${System.getenv('PATH')}",
+                "HOME=${System.getProperty('user.home')}",
+            ]
+            def args = [cargoExe, "build", "--manifest-path", "$crateDir/Cargo.toml", "--target", triple]
+            if (release) args += "--release"
+
+            def proc = args.execute(env, projectDir)
+            proc.consumeProcessOutput(System.out as OutputStream, System.err as OutputStream)
+            if (proc.waitFor() != 0) {
+                throw new GradleException("cargo failed for $triple — see the output above")
+            }
+
+            def built = file("$crateDir/target/$triple/${release ? 'release' : 'debug'}/libfissa_mobile.so")
+            def dest = file("$jniDir/${spec.abi}")
+            dest.mkdirs()
+            copy {
+                from built
+                into dest
+            }
+        }
+    }
+}
+
+// Before anything Java/Kotlin is compiled, so the .so is in place when the
+// module's `System.loadLibrary` runs at test or runtime.
+tasks.configureEach { task ->
+    if (task.name == "preBuild") {
+        task.dependsOn("buildRustLibs")
+    }
+}
+
+android {
+  namespace "com.fissa.node"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  sourceSets {
+    main {
+      jniLibs.srcDirs += jniDir
+    }
+  }
+  lintOptions {
+    abortOnError false
+  }
+}

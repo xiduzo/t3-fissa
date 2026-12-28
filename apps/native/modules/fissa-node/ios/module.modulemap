@@ -1,0 +1,4 @@
+module FissaMobileFFI {
+  header "fissa_mobile.h"
+  export *
+}

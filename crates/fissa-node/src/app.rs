@@ -8,7 +8,7 @@
 use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fissa_core::{Action, Party, Roster, TrackId, TrackInfo, Vote};
@@ -152,12 +152,18 @@ pub struct Playing {
 }
 
 /// Everything a screen shows.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact a screen shows"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub version: u64,
     pub me: String,
     pub signed_in: bool,
+    /// This device may become the player: its owner said so.
+    pub may_play: bool,
     /// `None` when this device is not in a party. The rest is then empty.
     pub invite: Option<String>,
     pub is_host: bool,
@@ -196,6 +202,9 @@ pub struct App {
     node: Node,
     joined: Mutex<Option<Joined>>,
     sign_in: Mutex<Option<SignIn>>,
+    /// Signing in to search does not make a phone the party's speaker. Its
+    /// owner has to say so.
+    may_play: AtomicBool,
     /// Why the player loop stopped, shared with the loop's task.
     stopped: Arc<Mutex<Option<String>>>,
     /// Counts changes that are not changes to the party.
@@ -237,6 +246,7 @@ impl App {
             node,
             joined: Mutex::new(None),
             sign_in: Mutex::new(None),
+            may_play: AtomicBool::new(false),
             stopped: Arc::default(),
             local: Arc::default(),
             runtime,
@@ -295,6 +305,7 @@ impl App {
             .runtime
             .block_on(self.node.join(invite.topic, roster.clone()))?;
         let mut joined = locked(&self.joined);
+        self.retire(joined.take());
         *joined = Some(Joined {
             invite: invite.clone(),
             roster,
@@ -308,14 +319,21 @@ impl App {
     }
 
     pub fn leave(&self) {
-        *locked(&self.joined) = None;
+        let left = locked(&self.joined).take();
+        self.retire(left);
         *locked(&self.stopped) = None;
         self.changed();
     }
 
-    /// Signs this device in to Spotify. It can then search, and it may become
-    /// the player. Call it again with a fresh token after a refresh.
-    pub fn sign_in(&self, access_token: &str, device: Option<String>) {
+    /// Signs this device in to Spotify, so it can search. Call it again with
+    /// a fresh token after a refresh.
+    ///
+    /// `play` says whether this device may become the player; `None` leaves
+    /// that as it was. It starts as no.
+    pub fn sign_in(&self, access_token: &str, device: Option<String>, play: Option<bool>) {
+        if let Some(play) = play {
+            self.may_play.store(play, Ordering::Relaxed);
+        }
         *locked(&self.sign_in) = Some(SignIn {
             spotify: Spotify::new(access_token),
             device,
@@ -403,6 +421,7 @@ impl App {
         let me = self.me();
         let version = self.version();
         let signed_in = locked(&self.sign_in).is_some();
+        let may_play = self.may_play.load(Ordering::Relaxed);
         let player_stopped = locked(&self.stopped).clone();
         let joined = locked(&self.joined);
         let Some(joined) = joined.as_ref() else {
@@ -410,6 +429,7 @@ impl App {
                 version,
                 me: me.to_hex(),
                 signed_in,
+                may_play,
                 invite: None,
                 is_host: false,
                 points: 0,
@@ -425,6 +445,7 @@ impl App {
             version,
             me: me.to_hex(),
             signed_in,
+            may_play,
             invite: Some(joined.invite.to_string()),
             is_host: joined.roster.is_host(&me),
             points: party.balance(&me),
@@ -466,22 +487,35 @@ impl App {
         Ok(())
     }
 
+    /// Keeps [`App::version`] moving forward when a party is left: what the
+    /// party counted is added to what the app counts itself.
+    fn retire(&self, left: Option<Joined>) {
+        if let Some(left) = left {
+            let counted = *left.fissa.changes().borrow();
+            self.local.fetch_add(counted, Ordering::Relaxed);
+        }
+    }
+
     fn changed(&self) {
         self.local.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Runs the player loop for the party, if this device is signed in. A
-    /// loop already running is replaced, so a fresh token takes effect.
+    /// Runs the player loop for the party, if this device is signed in and
+    /// may play. A loop already running is replaced, so a fresh token takes
+    /// effect.
     fn play(&self, joined: Option<&mut Joined>) {
         let Some(joined) = joined else { return };
-        let sign_in = locked(&self.sign_in);
-        let Some(sign_in) = sign_in.as_ref() else {
-            return;
-        };
         if let Some(running) = joined.player.take() {
             running.abort();
         }
         *locked(&self.stopped) = None;
+        let sign_in = locked(&self.sign_in);
+        let Some(sign_in) = sign_in.as_ref() else {
+            return;
+        };
+        if !self.may_play.load(Ordering::Relaxed) {
+            return;
+        }
         let speaker = OnSpotify {
             spotify: sign_in.spotify.clone(),
             device: sign_in.device.clone(),

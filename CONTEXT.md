@@ -31,10 +31,27 @@ _Avoid_: "The server state", snapshot.
 Who is in the Fissa and with which **role**: owner, co-host or guest. Owner and
 co-hosts are **hosts**. An input to the fold, taken from the access-control group.
 
+**Invite**:
+What a guest needs to join: which Fissa, and who owns it. A short text, shown as a
+code and shared as a link. It is not a secret beyond that: whoever has it can join.
+_Avoid_: PIN, room code.
+
+**Node**:
+The part of the app that holds the logs, syncs them with other devices and talks to
+Spotify. One per device. The screens ask it for a **view** and tell it what the
+member did (see [ADR-0003](docs/adr/0003-the-app-talks-to-the-node-in-strings.md)).
+_Avoid_: Backend, client.
+
+**View**:
+Everything a screen shows, for this member: the party plus what is theirs in it
+(their vote, their points, whether their device plays).
+
 ### Tracks
 
 **Track**:
-A queued song, named by its Spotify track id. It belongs to whoever added it first.
+A queued song, named by its Spotify track id. It belongs to whoever added it first,
+and it is shown as that member added it (name, artists, cover), so a device with no
+Spotify sign-in can show the queue.
 _Avoid_: Song, queue item.
 
 **Round**:
@@ -68,6 +85,9 @@ are the only record of what played.
 
 **Skip**:
 A host cutting a play short.
+
+**Speaker**:
+Where the player's music comes out: a Spotify device of the member who is the player.
 
 ### Points
 

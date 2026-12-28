@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["FissaNodeModule"]
+  },
+  "android": {
+    "modules": ["com.fissa.node.FissaNodeModule"]
+  }
+}

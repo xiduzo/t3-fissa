@@ -89,6 +89,8 @@ struct Join {
 struct SignIn {
     access_token: String,
     device: Option<String>,
+    /// Whether this device may become the player. Absent: as it was.
+    play: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +146,7 @@ fn run(op: &str, request: Option<&str>) -> Result<Value, Fault> {
         "leave" => app()?.leave(),
         "signIn" => {
             let sign_in: SignIn = read(request)?;
-            app()?.sign_in(&sign_in.access_token, sign_in.device);
+            app()?.sign_in(&sign_in.access_token, sign_in.device, sign_in.play);
         }
         "add" => {
             let add: Add = read(request)?;

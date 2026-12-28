@@ -116,3 +116,20 @@ fn the_c_functions_carry_a_call_and_its_answer() {
     assert_eq!(answer["code"], "no-operation");
     assert_eq!(fissa_abi_version(), ABI_VERSION);
 }
+
+/// iOS only lets an app browse for Bonjour services it names in its
+/// Info.plist. p2panda derives the service name from the network id, so a
+/// new network id needs a new name in app.json.
+#[test]
+fn app_json_names_the_bonjour_service_of_this_network() {
+    let network_id = Hash::digest(NETWORK);
+    let digest = Hash::digest(network_id.as_bytes()).to_hex();
+    let service = format!("_p2pandav1{}._udp", &digest[..32]);
+
+    let app_json = include_str!("../../../apps/native/app.json");
+
+    assert!(
+        app_json.contains(&service),
+        "app.json should name {service}"
+    );
+}

@@ -150,3 +150,37 @@ fn the_view_is_what_the_app_reads() {
     assert_eq!(json["iAmThePlayer"], false);
     assert_eq!(json["nowPlaying"], serde_json::Value::Null);
 }
+
+#[test]
+fn the_version_never_goes_back() {
+    let (app, _) = app();
+    let mut seen = vec![app.version()];
+
+    app.host().expect("the party starts");
+    seen.push(app.version());
+    app.add(song("a")).expect("a track is added");
+    seen.push(app.version());
+    app.leave();
+    seen.push(app.version());
+    app.host().expect("another party starts");
+    seen.push(app.version());
+
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+}
+
+#[test]
+fn signing_in_to_search_does_not_make_a_device_the_player() {
+    let (app, _) = app();
+    app.host().expect("the party starts");
+
+    app.sign_in("a-token", None, None);
+    let view = app.view();
+    assert!(view.signed_in && !view.may_play);
+
+    app.sign_in("a-token", None, Some(true));
+    assert!(app.view().may_play);
+    app.sign_in("a-newer-token", None, None);
+    assert!(app.view().may_play, "a refresh keeps the choice");
+    app.sign_in("a-newer-token", None, Some(false));
+    assert!(!app.view().may_play);
+}
