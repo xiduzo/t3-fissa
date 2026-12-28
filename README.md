@@ -8,12 +8,12 @@ This branch (`rebuild`) is a ground-up rewrite with no server of ours. The phone
 
 Early, but it runs. What exists:
 
-- `crates/fissa-core`: the party model (queue, rounds, player lease, plays, roles, points), the player's decisions and the signed wire format, with tests. Builds for WebAssembly.
+- `crates/fissa-core`: the party model (queue, rounds, player lease, plays, people, the host and hand-over, rules, endings, points, spends and duels), the player's decisions and the signed wire format, with tests. Builds for WebAssembly.
 - `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, storage that survives a restart, and the `App` the screens talk to.
 - `crates/fissa-mobile`: the door from the app into the node, for iOS and Android.
-- `apps/native`: the Expo app. It hosts or joins a party by invite, shows what plays and the queue, votes, searches Spotify and adds tracks.
+- `apps/native`: the Expo app, in the new design ([`docs/steering/DESIGN.md`](docs/steering/DESIGN.md)): first launch, home, joining, choosing a speaker, the queue with voting, adding songs, your songs, who's here, room rules, wrapping up and the recap. `/gallery` shows every component.
 
-What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live; and the app starting on an Android emulator and joining by invite link.
+What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live; and on an Android emulator, against a party on the Mac: first launch, joining by link, voting, the people and rules screens as guest and as host, a hand-over, ending the party, the recap and leaving.
 
 Not there yet: nothing has run on a real phone, nobody has signed in to Spotify from the app or played a track on a real account, two phones have not found each other on a real Wi-Fi network, and there is no Bluetooth link.
 
@@ -75,7 +75,9 @@ cargo run --example party -- host          # prints an invite
 cargo run --example party -- join fissa1-…
 ```
 
-Then type `add <id> <name>`, `up <id>`, `down <id>`, `skip` or `quit`. Open the invite in the app with `com.fissa://join?invite=fissa1-…`, or paste the code on its first screen.
+Then type `add <id> <name>`, `up <id>`, `down <id>`, `host <n>`, `end` or `quit` (an unknown command lists them all). Open the invite in the app with `com.fissa://join?invite=fissa1-…`, or paste the code on the home screen.
+
+An Android emulator cannot find a node on the Mac by itself. Give the link the node's address: `com.fissa://join?invite=fissa1-…&at=10.0.2.2:<port>`, where the port is the node's UDP port (`lsof -nP -iUDP | grep party`).
 
 ## License
 
