@@ -34,6 +34,17 @@ export default function Layout() {
   // read, the app is still usable in the system font.
   if (!loaded && failed === null) return null;
 
+  // The platform's header, with its own back button and no title: a screen
+  // says what it is in its content.
+  const header = {
+    headerShown: true,
+    title: "",
+    headerStyle: { backgroundColor: color.background },
+    headerShadowVisible: false,
+    headerTintColor: color.text,
+    headerBackButtonDisplayMode: "minimal",
+  } as const;
+
   return (
     <>
       <StatusBar style="light" />
@@ -46,14 +57,14 @@ export default function Layout() {
         {/* Before a party: the home screen, first launch, joining, starting. */}
         <Stack.Screen name="index" />
         <Stack.Screen name="welcome" />
-        <Stack.Screen name="name" />
-        <Stack.Screen name="join" />
-        <Stack.Screen name="speaker" options={{ presentation: "modal" }} />
-        <Stack.Screen name="invite" options={{ presentation: "modal" }} />
+        <Stack.Screen name="name" options={header} />
+        <Stack.Screen name="join" options={header} />
+        <Stack.Screen name="speaker" options={{ ...header, presentation: "modal" }} />
+        <Stack.Screen name="invite" options={{ ...header, presentation: "modal" }} />
         {/* In a party: the queue, adding songs, the people and the settings are tabs. */}
         <Stack.Screen name="(party)" options={{ gestureEnabled: false }} />
-        <Stack.Screen name="songs" />
-        <Stack.Screen name="points" />
+        <Stack.Screen name="songs" options={header} />
+        <Stack.Screen name="points" options={header} />
         <Stack.Screen name="wrap-up" options={{ presentation: "modal" }} />
         <Stack.Screen name="recap" options={{ gestureEnabled: false }} />
         <Stack.Screen name="gallery" />

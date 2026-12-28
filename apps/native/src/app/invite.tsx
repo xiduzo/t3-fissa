@@ -5,9 +5,9 @@ import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
-import { IconButton } from "@/components/IconButton";
 import { Screen } from "@/components/Screen";
 import { Column } from "@/components/start/Column";
+import { CloseButton } from "@/components/CloseButton";
 import { goBack } from "@/components/start/navigate";
 import { inviteLink } from "@/components/start/words";
 import { Text, Title } from "@/components/Text";
@@ -21,15 +21,11 @@ export default function InviteScreen() {
   const [problem, setProblem] = useState<string | null>(null);
   const invite = party?.invite ?? null;
 
-  const close = (
-    <View style={styles.top}>
-      <IconButton icon="x" label="Close" onPress={goBack} />
-    </View>
-  );
+  const close = <CloseButton onPress={goBack} />;
 
   if (party === null || invite === null) {
     return (
-      <Screen>
+      <Screen headed>
         <Column fill gap={space.m}>
           {close}
           <EmptyState
@@ -51,7 +47,7 @@ export default function InviteScreen() {
   };
 
   return (
-    <Screen
+    <Screen headed
       scroll
       footer={
         <Column>
@@ -108,6 +104,5 @@ export default function InviteScreen() {
 }
 
 const styles = StyleSheet.create({
-  top: { flexDirection: "row", marginHorizontal: -space.s },
   head: { gap: space.s },
 });

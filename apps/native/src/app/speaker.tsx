@@ -12,6 +12,7 @@ import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
 import { Busy } from "@/components/start/Busy";
 import { Column } from "@/components/start/Column";
+import { CloseButton } from "@/components/CloseButton";
 import { goBack, toParty } from "@/components/start/navigate";
 import { SpeakerChoice } from "@/components/start/SpeakerChoice";
 import { roomName, short } from "@/components/start/words";
@@ -160,7 +161,7 @@ function Speakers({ party, playlist, playlistName }: Props) {
 
   const header = (
     <View style={styles.top}>
-      <IconButton icon="x" label="Close" onPress={goBack} />
+      <CloseButton onPress={goBack} />
       {signedIn && (
         <IconButton
           disabled={found.state === "loading" || busy !== null}
@@ -174,7 +175,7 @@ function Speakers({ party, playlist, playlistName }: Props) {
 
   if (!signedIn) {
     return (
-      <Screen>
+      <Screen headed>
         <Column fill gap={space.m}>
           {header}
           <EmptyState
@@ -206,7 +207,7 @@ function Speakers({ party, playlist, playlistName }: Props) {
       : `${changing ? "Play" : "Start"} on ${short(speaker.name, 20)}`;
 
   return (
-    <Screen
+    <Screen headed
       scroll
       footer={
         <Column>
@@ -330,7 +331,7 @@ const styles = StyleSheet.create({
   top: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     marginHorizontal: -space.s,
   },
   head: { gap: space.s },

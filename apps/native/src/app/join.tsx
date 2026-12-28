@@ -6,7 +6,6 @@ import { StyleSheet, View } from "react-native";
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { IconButton } from "@/components/IconButton";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
 import { Column } from "@/components/start/Column";
@@ -45,11 +44,8 @@ function PasteInvite() {
     }
   };
   return (
-    <Screen scroll>
+    <Screen headed scroll>
       <Column>
-        <View style={styles.back}>
-          <IconButton icon="arrow-left" label="Back" onPress={goBack} />
-        </View>
         <View style={styles.head}>
           <Title>Got an invite?</Title>
           <Text tone="muted">
@@ -234,7 +230,7 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
 
   if (stage.at === "elsewhere") {
     return (
-      <Screen>
+      <Screen headed>
         <Column fill>
           <EmptyState
             action={{
@@ -258,7 +254,7 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
   if (stage.at === "failed") {
     const badInvite = stage.code === "bad-invite";
     return (
-      <Screen>
+      <Screen headed>
         <Column fill>
           <EmptyState
             action={
@@ -313,7 +309,7 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
   ];
 
   return (
-    <Screen
+    <Screen headed
       footer={
         <Column>
           <Button
@@ -404,7 +400,7 @@ function BringASong({ songs }: { songs: fissa.Track[] }) {
   };
 
   return (
-    <Screen
+    <Screen headed
       scroll
       footer={
         <Column gap={space.s}>
@@ -458,7 +454,6 @@ function BringASong({ songs }: { songs: fissa.Track[] }) {
 }
 
 const styles = StyleSheet.create({
-  back: { flexDirection: "row", marginLeft: -space.s },
   head: { gap: space.s },
   title: { marginTop: space.l },
   songs: { gap: space.l },

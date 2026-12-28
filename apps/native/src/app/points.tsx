@@ -12,7 +12,6 @@ import { Card } from "@/components/Card";
 import { Cover } from "@/components/Cover";
 import { Column } from "@/components/host/Column";
 import { Icon } from "@/components/Icon";
-import { IconButton } from "@/components/IconButton";
 import { OfferRow } from "@/components/points/OfferRow";
 import { PointsPill } from "@/components/points/PointsPill";
 import { SpendFeed } from "@/components/points/SpendFeed";
@@ -51,14 +50,6 @@ const titles: Record<Show, string> = {
   spent: "Spent tonight",
 };
 
-function back() {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.replace("/party");
-  }
-}
-
 export default function Points() {
   const party = useParty();
   const color = useColors();
@@ -72,7 +63,7 @@ export default function Points() {
 
   if (party === null) {
     return (
-      <Screen gap={space.m}>
+      <Screen headed gap={space.m}>
         <Head title={titles.spend} />
         <View accessibilityLabel="Loading your points" accessibilityRole="progressbar" accessible style={styles.rows}>
           <Skeleton height={64} radius={radius.l} />
@@ -224,7 +215,7 @@ export default function Points() {
   );
 
   return (
-    <Screen footer={footer} gap={space.m}>
+    <Screen headed footer={footer} gap={space.m}>
       <Column fill>
         <View style={styles.top}>
           <Head eyebrow={show === "spend" ? undefined : partyName(party)} points={party.points} title={titles[show]} />
@@ -267,7 +258,6 @@ export default function Points() {
 function Head({ title, eyebrow, points }: { title: string; eyebrow?: string; points?: number }) {
   return (
     <View style={styles.head}>
-      <IconButton icon="arrow-left" label="Back" onPress={back} size={40} />
       <View style={styles.fill}>
         {eyebrow !== undefined && (
           <Text numberOfLines={1} tone="accent" variant="captionStrong">
@@ -284,7 +274,7 @@ function Head({ title, eyebrow, points }: { title: string; eyebrow?: string; poi
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   top: { gap: space.m },
-  head: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: -8, paddingTop: space.s },
+  head: { flexDirection: "row", alignItems: "center", gap: 8 },
   rows: { gap: space.s },
   scroll: { gap: space.m, paddingBottom: space.l },
   song: {

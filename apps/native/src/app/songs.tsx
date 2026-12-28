@@ -7,7 +7,6 @@ import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Cover } from "@/components/Cover";
 import { EmptyState } from "@/components/EmptyState";
-import { IconButton } from "@/components/IconButton";
 import { SongRowsLoading } from "@/components/party/SongRow";
 import { TrackSheet } from "@/components/party/TrackSheet";
 import { artistsOf, refusal, songs, votes } from "@/components/party/words";
@@ -23,14 +22,6 @@ const HOUR_MS = 60 * 60_000;
 /** More spots than this are drawn as one bar instead of a piece each. */
 const MOST_PIECES = 10;
 
-function back() {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.replace("/party");
-  }
-}
-
 /** "Your songs": the member's spots this hour and when each of their songs plays. */
 export default function Songs() {
   const party = useParty();
@@ -40,7 +31,7 @@ export default function Songs() {
 
   if (party === null) {
     return (
-      <Screen gap={space.m}>
+      <Screen headed gap={space.m}>
         <Head />
         <SongRowsLoading cover={56} rows={3} />
       </Screen>
@@ -154,7 +145,7 @@ export default function Songs() {
     );
 
   return (
-    <Screen footer={footer} gap={space.m}>
+    <Screen headed footer={footer} gap={space.m}>
       <Head />
       {problem !== null && (
         <Banner
@@ -240,17 +231,11 @@ export default function Songs() {
 }
 
 function Head() {
-  return (
-    <View style={styles.head}>
-      <IconButton icon="arrow-left" label="Back" onPress={back} size={40} />
-      <Title style={styles.fill}>Your songs</Title>
-    </View>
-  );
+  return <Title>Your songs</Title>;
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  head: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: -8, paddingTop: space.s },
   spots: { gap: 10 },
   extra: { flexDirection: "row", alignItems: "center", gap: 10 },
   spotsHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },

@@ -1,4 +1,4 @@
-import { router, useCanGoBack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import * as fissa from "fissa-node";
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
@@ -7,7 +7,6 @@ import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Icon } from "@/components/Icon";
-import { IconButton } from "@/components/IconButton";
 import { Row } from "@/components/Row";
 import { Screen } from "@/components/Screen";
 import { Busy } from "@/components/start/Busy";
@@ -54,7 +53,6 @@ function NameForm({
   const [account, setAccount] = useState<fissa.Account | null>(null);
   const signedIn = party.signedIn;
   const typed = name.trim();
-  const mayGoBack = useCanGoBack();
 
   useEffect(() => {
     if (!signedIn) {
@@ -141,7 +139,7 @@ function NameForm({
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={styles.fill}
     >
-      <Screen
+      <Screen headed
         scroll
         footer={
           <Column gap={space.s}>
@@ -173,12 +171,7 @@ function NameForm({
         }
       >
         <Column>
-          {mayGoBack && (
-            <View style={styles.back}>
-              <IconButton icon="arrow-left" label="Back" onPress={goBack} />
-            </View>
-          )}
-          <Title style={!mayGoBack && { marginTop: space.l }}>{title}</Title>
+          <Title>{title}</Title>
 
           {signedIn ? (
             <Card padding={space.m} gap={0}>
@@ -251,7 +244,6 @@ function NameForm({
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  back: { flexDirection: "row", marginLeft: -space.s },
   list: { gap: 14 },
   line: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 20 },
   what: { flex: 1 },
