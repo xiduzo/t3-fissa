@@ -9,6 +9,9 @@
 //! Then type commands: `name <name>`, `add <id> <name>`, `up <id>`, `down
 //! <id>`, `clear <id>`, `take <id>`, `skip`, `host <number>` (hand over to a
 //! member, by their number in the list), `remove <number>`, `end`, `quit`.
+//! Points are spent with `boost <id>`, `cut <id>`, `duel <id>`, `shield <id>`
+//! and `spot`, and `pick <id>` votes in the duel that is open. Nobody plays
+//! from the command line, so a spend waits for a device that does.
 //! The party is printed whenever it changes.
 
 use std::io::BufRead;
@@ -16,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fissa_core::{Ending, TrackId, Vote};
-use fissa_node::app::{App, AppError, Settings};
+use fissa_node::app::{App, AppError, Buy, DuelView, Settings};
 use fissa_node::spotify::Track;
 
 fn main() -> Result<(), AppError> {
@@ -76,11 +79,15 @@ fn main() -> Result<(), AppError> {
             (Some("down"), Some(id)) => app.vote(id, Vote::Down),
             (Some("clear"), Some(id)) => app.vote(id, Vote::Cleared),
             (Some("skip"), None) => app.skip(),
+            (Some(command @ ("boost" | "cut" | "duel" | "shield" | "spot" | "pick")), id) => {
+                market(&app, command, id)
+            }
             (Some("quit"), None) => break,
             _ => {
                 eprintln!(
                     "name <name> | add <id> <name> | up <id> | down <id> | clear <id> | take <id> \
-                     | skip | host <number> | remove <number> | end | quit"
+                     | skip | host <number> | remove <number> | end | boost <id> | cut <id> \
+                     | duel <id> | shield <id> | spot | pick <id> | quit"
                 );
                 Ok(())
             }
@@ -90,6 +97,39 @@ fn main() -> Result<(), AppError> {
         }
     }
     Ok(())
+}
+
+/// Spends points, or picks a track in the duel that is open.
+fn market(app: &App, command: &str, id: Option<&str>) -> Result<(), AppError> {
+    let what = match command {
+        "boost" => Buy::Boost,
+        "cut" => Buy::CutTheLine,
+        "duel" => Buy::Duel,
+        "shield" => Buy::Shield,
+        "spot" => Buy::ExtraSpot,
+        _ => {
+            let open = app.view().duels.open.ok_or(AppError::DuelClosed)?;
+            return app.duel_vote(&open.id, id.unwrap_or_default());
+        }
+    };
+    app.spend(what, id)
+}
+
+fn show_duel(label: &str, duel: &DuelView) {
+    println!(
+        "   {label}: {} ({}) {}% against {} ({}) {}%{}",
+        duel.a.track.name,
+        duel.a.track.id,
+        duel.a.percent,
+        duel.b.track.name,
+        duel.b.track.id,
+        duel.b.percent,
+        match &duel.winner {
+            Some(winner) => format!(" · {winner} won"),
+            None if duel.decided => " · no winner".to_owned(),
+            None => String::new(),
+        }
+    );
 }
 
 /// The id of a member, by their number in the list that is printed.
@@ -136,6 +176,26 @@ fn show(app: &App) {
         println!(
             "   {:>3}  {}  ({}) by {}",
             waiting.score, waiting.track.name, waiting.track.id, waiting.added_by_name
+        );
+        if !waiting.tags.is_empty() {
+            println!("        {:?}", waiting.tags);
+        }
+    }
+    if let Some(duel) = &view.duels.open {
+        show_duel("duel", duel);
+    } else if let Some(coming) = &view.duels.coming {
+        println!("   a duel in {} more tracks", coming.after_tracks);
+    }
+    if let Some(duel) = &view.duels.last {
+        show_duel("last duel", duel);
+    }
+    for pending in &view.shop.pending {
+        println!("   waiting for the player: {:?}", pending.what);
+    }
+    for spend in view.shop.spends.iter().take(3) {
+        println!(
+            "   {} spent {} points: {:?}",
+            spend.by_name, spend.price, spend.what
         );
     }
 }

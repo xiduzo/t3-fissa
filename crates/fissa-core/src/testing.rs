@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 
-use crate::op::{Action, HostAction, Op, TrackId, TrackInfo, Vote};
+use crate::op::{Action, HostAction, Op, Purchase, TrackId, TrackInfo, Vote};
 
 /// One clock for every test member, so a later operation has a later time.
 static CLOCK: AtomicU64 = AtomicU64::new(1);
@@ -109,8 +109,43 @@ impl Member {
         self.op(Action::RemoveTrack { add: add.id })
     }
 
-    pub(crate) fn spend(&self, amount: u32) -> Op {
-        self.op(Action::Spend { amount })
+    pub(crate) fn spend(&self, buys: Purchase) -> Op {
+        self.op(Action::Spend { buys })
+    }
+
+    /// Opens a duel that closes at a chosen time.
+    pub(crate) fn duel(&self, a: &str, b: &str, term: u64, closes_at: u64) -> Op {
+        self.op(Action::DuelOpened {
+            term,
+            a: track(a),
+            b: track(b),
+            closes_at,
+            call: None,
+        })
+    }
+
+    pub(crate) fn pick(&self, duel: &Op, id: &str) -> Op {
+        self.op(Action::DuelVote {
+            duel: duel.id,
+            pick: track(id),
+        })
+    }
+
+    /// Closes a duel with the result a player would have counted.
+    pub(crate) fn close(
+        &self,
+        duel: &Op,
+        term: u64,
+        winner: Option<&str>,
+        votes: (u32, u32),
+    ) -> Op {
+        self.op(Action::DuelClosed {
+            term,
+            duel: duel.id,
+            winner: winner.map(track),
+            a_votes: votes.0,
+            b_votes: votes.1,
+        })
     }
 
     pub(crate) fn settle(&self, spend: &Op, term: u64, accepted: bool) -> Op {

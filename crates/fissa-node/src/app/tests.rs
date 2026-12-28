@@ -4,7 +4,7 @@ use super::*;
 use crate::node::tests::{on_this_machine, Folder};
 
 /// An app on this machine, and where to reach it.
-fn app() -> (App, SocketAddr) {
+pub(super) fn app() -> (App, SocketAddr) {
     let (config, address) = on_this_machine();
     let app = App::start(Settings {
         secret: None,
@@ -17,7 +17,7 @@ fn app() -> (App, SocketAddr) {
     (app, address)
 }
 
-fn song(id: &str) -> Track {
+pub(super) fn song(id: &str) -> Track {
     Track {
         id: TrackId(id.to_owned()),
         name: format!("Song {id}"),
@@ -29,7 +29,7 @@ fn song(id: &str) -> Track {
 }
 
 /// Polls as the app does: fetch a view when the version has moved.
-fn eventually(app: &App, what: &str, looks_right: impl Fn(&View) -> bool) -> View {
+pub(super) fn eventually(app: &App, what: &str, looks_right: impl Fn(&View) -> bool) -> View {
     let gives_up = Instant::now() + Duration::from_secs(30);
     let mut seen = None;
     loop {
@@ -226,7 +226,7 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
 }
 
 /// A host and a guest in one party, who know where the other is.
-fn host_and_guest() -> (App, App) {
+pub(super) fn host_and_guest() -> (App, App) {
     let (host, host_at) = app();
     let (guest, guest_at) = app();
     host.set_profile("Mila", None).expect("a name is kept");

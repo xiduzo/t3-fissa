@@ -110,6 +110,32 @@ pub async fn run(
                 }
             }
             Step::Drop { track, term } => Action::TrackDropped { track, term },
+            Step::OpenDuel {
+                term,
+                a,
+                b,
+                closes_at,
+                call,
+            } => Action::DuelOpened {
+                term,
+                a,
+                b,
+                closes_at,
+                call,
+            },
+            Step::CloseDuel {
+                term,
+                duel,
+                winner,
+                a_votes,
+                b_votes,
+            } => Action::DuelClosed {
+                term,
+                duel,
+                winner,
+                a_votes,
+                b_votes,
+            },
             Step::Stop { until } => {
                 // Best effort: if Spotify cannot be reached, the track runs
                 // out by itself.

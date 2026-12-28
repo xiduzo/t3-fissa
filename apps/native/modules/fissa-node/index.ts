@@ -58,6 +58,135 @@ export interface Waiting {
   myVote: Vote | null;
   /** When it starts if nothing changes, in ms since 1970. */
   startsAtMs: number;
+  /** The part of `score` that was bought with boosts: 3 for each. */
+  boost: number;
+  /** What a row shows besides the score, in a fixed order. */
+  tags: Tag[];
+  /** Until when the party cannot vote it out, in ms since 1970. */
+  shieldedUntilMs: number | null;
+}
+
+/**
+ * What happened to a waiting track:
+ * - "cutTheLine": its owner paid to have it play next.
+ * - "duelWinner": it won a duel and plays next.
+ * - "boosted": part of its score was bought (see `Waiting.boost`).
+ * - "duelCalled": its owner bought a duel for it that has not started.
+ * - "inDuel": it is in the duel that is open.
+ * - "shielded": it cannot be voted out now.
+ */
+export type Tag = "cutTheLine" | "duelWinner" | "boosted" | "duelCalled" | "inDuel" | "shielded";
+
+/**
+ * What points buy. All but "extraSpot" are for one of this member's own
+ * waiting tracks.
+ * - "boost": 3 extra score for the track. It moves up; its owner earns nothing.
+ * - "cutTheLine": the track plays right after this one. Once an hour.
+ * - "duel": a duel between the track and the one after it in the queue.
+ * - "extraSpot": one more add, for an hour.
+ * - "shield": the track cannot be voted out for 30 minutes. Only for the
+ *   three members with the most points.
+ */
+export type Buy = "boost" | "cutTheLine" | "duel" | "extraSpot" | "shield";
+
+/** One side of a duel. */
+export interface Contender {
+  track: Track;
+  addedByName: string;
+  addedByMe: boolean;
+  /** Open duel: the picks so far. Decided duel: the picks that counted. */
+  votes: number;
+  /** Its share, 0 to 100. Both sides are 0 without votes, else they add up to 100. */
+  percent: number;
+}
+
+/**
+ * Two waiting tracks, ten seconds, one pick each. The winner plays next. The
+ * player's device opens and closes it, so the times are on that clock.
+ */
+export interface Duel {
+  /** Pass it to `duelVote`. */
+  id: string;
+  /** The track that was ahead in the queue. */
+  a: Contender;
+  b: Contender;
+  openedAtMs: number;
+  /** When votes stop counting, in ms since 1970. Count down to this. */
+  closesAtMs: number;
+  /** The member who bought the duel. Null for one by the rules. */
+  calledByName: string | null;
+  /** The id of the track this member picked. */
+  myPick: string | null;
+  /** False while it takes votes. */
+  decided: boolean;
+  /**
+   * The id of the track that won. Null while open, and for a decided duel
+   * that was a tie or lost a track before the end: then nothing changes.
+   */
+  winner: string | null;
+  closedAtMs: number | null;
+}
+
+export interface Duels {
+  /** The duel that takes votes now. Show the duel screen while it is set. */
+  open: Duel | null;
+  /**
+   * The next duel, for the banner. Null while one is open, while the party
+   * is ending, and when nobody bought one and the rules switch duels off or
+   * fewer than two tracks wait that could meet in one.
+   * `afterTracks` is how many more tracks start before it: at 0 it opens in
+   * the last 25 seconds of the track that plays now.
+   */
+  coming: { afterTracks: number; calledByName: string | null } | null;
+  /** The latest duel that was decided, for "the room picked". */
+  last: Duel | null;
+  /** How many duels in a row this member picked the winner of. */
+  streak: number;
+}
+
+/** One thing points buy, and whether this member can buy it now. */
+export interface Offer {
+  what: Buy;
+  price: number;
+  /** For "extraSpot": can be bought. For the others: `tracks` is not empty. */
+  available: boolean;
+  /** The ids of this member's waiting tracks it can be bought for now. */
+  tracks: string[];
+  /**
+   * Why not, when not available: an error code of `spend`, or "no-track"
+   * when none of this member's tracks waits.
+   */
+  whyNot: string | null;
+  /** With "cut-used": when this member may cut the line again, in ms since 1970. */
+  againAtMs: number | null;
+}
+
+/** A spend the player accepted. Everyone sees these. */
+export interface Spend {
+  /** Names the spend, so a screen can remember which ones it showed. */
+  id: string;
+  /** The member who paid, as their key. */
+  by: string;
+  byName: string;
+  byMe: boolean;
+  what: Buy;
+  price: number;
+  /** The track it was for. Null for an extra spot. */
+  track: Track | null;
+  atMs: number;
+}
+
+export interface Shop {
+  /** Everything points buy, always in this order: boost, cutTheLine, duel, extraSpot, shield. */
+  offers: Offer[];
+  /** What members bought, newest first, at most 20. */
+  spends: Spend[];
+  /**
+   * This member's spends that wait for the player's answer. The points are
+   * still in `View.points`, but count as promised. A spend the player
+   * refuses leaves this list without showing in `spends`.
+   */
+  pending: { id: string; what: Buy; price: number; track: string | null }[];
 }
 
 export interface Playing {
@@ -159,6 +288,8 @@ export interface View {
   /** This member's tracks that the party voted out, oldest first. */
   votedOut: VotedOut[];
   recap: Recap;
+  duels: Duels;
+  shop: Shop;
 }
 
 /** The Spotify account this device is signed in to. */
@@ -191,6 +322,11 @@ export interface Playlist {
  * "not-in-a-party", "not-signed-in", "spotify-signed-out", "spotify-failed",
  * "bad-invite", "nothing-playing", "not-the-host", "not-queued",
  * "already-queued", "closing", "explicit", "out-of-spots", "not-a-member".
+ *
+ * From `spend`: "no-track", "not-queued", "not-your-track",
+ * "not-enough-points", "cut-used", "not-top-three", "no-spot-limit",
+ * "duels-off", "nothing-after", "duel-already-called", "duel-too-late".
+ * From `duelVote`: "duel-closed", "not-in-the-duel".
  */
 /** A call the node refused. `code` is stable; `message` is for people. */
 export class FissaError extends Error {
@@ -377,4 +513,26 @@ export function remove(member: string): Promise<null> {
  */
 export function end(how: Ending["how"] | null, minutes?: number): Promise<null> {
   return call("end", minutes === undefined ? { how } : { how, minutes });
+}
+
+/**
+ * Asks to spend points. `track` is the id of one of this member's waiting
+ * tracks; "extraSpot" needs none. See `View.shop.offers` for what can be
+ * bought now.
+ *
+ * The call returns when the spend is sent. The points go, and the purchase
+ * counts, once the player's device says yes: until then it is in
+ * `View.shop.pending`, after that in `View.shop.spends`. Nothing is refunded.
+ */
+export function spend(what: Buy, track?: string): Promise<null> {
+  return call("spend", track === undefined ? { what } : { what, track });
+}
+
+/**
+ * Picks a track in the open duel: `duel` is `View.duels.open.id`, `pick` the
+ * id of one of its two tracks. A later pick replaces an earlier one. A pick
+ * that reaches the player after `closesAtMs` does not count for the result.
+ */
+export function duelVote(duel: string, pick: string): Promise<null> {
+  return call("duelVote", { duel, pick });
 }

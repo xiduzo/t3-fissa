@@ -1,5 +1,5 @@
 use super::*;
-use crate::op::{Ending, HostAction, Rules};
+use crate::op::{Ending, HostAction, Purchase, Rules};
 use crate::testing::{track, Member};
 
 fn order(party: &Party) -> Vec<&str> {
@@ -294,7 +294,7 @@ fn a_play_pays_the_score_again_and_a_skip_costs_five() {
 fn a_spend_costs_points_only_once_the_player_accepts_it() {
     let (host, bo) = (Member::new(), Member::new());
     let roster = host.key;
-    let spend = bo.spend(30);
+    let spend = bo.spend(Purchase::ExtraSpot);
     let mut ops = vec![host.claim(1), spend.clone()];
 
     assert_eq!(Party::fold(&roster, &ops).balance(&bo.key), 50);
@@ -312,7 +312,7 @@ fn a_spend_costs_points_only_once_the_player_accepts_it() {
 
     assert_eq!(
         Party::fold(&roster, &ops).balance(&bo.key),
-        20,
+        35,
         "the first answer stands"
     );
 }
@@ -320,7 +320,7 @@ fn a_spend_costs_points_only_once_the_player_accepts_it() {
 #[test]
 fn a_refused_spend_costs_nothing() {
     let (host, bo) = (Member::new(), Member::new());
-    let spend = bo.spend(80);
+    let spend = bo.spend(Purchase::ExtraSpot);
     let ops = [host.claim(1), spend.clone(), host.settle(&spend, 1, false)];
 
     let party = Party::fold(&host.key, &ops);
@@ -757,6 +757,37 @@ fn every_arrival_order_gives_the_same_party_with_hosts_and_people() {
     assert_eq!(expected.queue, []);
 
     for shuffled in permutations(&ops) {
+        assert_eq!(Party::fold(&mila.key, &shuffled), expected);
+    }
+}
+
+#[test]
+fn every_arrival_order_gives_the_same_party_with_spends_and_duels() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let cut = ayo.spend(Purchase::CutTheLine {
+        track: track("c"),
+        round: 0,
+    });
+    let duel = mila.duel("a", "b", 1, 1_000);
+    let ops = [
+        mila.claim(1),
+        noor.add("a"),
+        noor.add("b"),
+        ayo.add("c"),
+        cut.clone(),
+        mila.settle(&cut, 1, true),
+        duel.clone(),
+        ayo.pick(&duel, "b"),
+        mila.close(&duel, 1, Some("b"), (0, 1)),
+    ];
+    let expected = Party::fold(&mila.key, &ops);
+    assert_eq!(order(&expected), ["c", "b", "a"]);
+    assert_eq!(expected.balance(&ayo.key), 10);
+
+    // Nine operations are 362,880 orderings: too many to fold each. Every
+    // ordering of the last eight around the claim covers the rules here.
+    for mut shuffled in permutations(&ops[1..]) {
+        shuffled.push(ops[0].clone());
         assert_eq!(Party::fold(&mila.key, &shuffled), expected);
     }
 }
