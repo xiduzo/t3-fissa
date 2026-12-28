@@ -11,6 +11,7 @@ import { IconButton } from "@/components/IconButton";
 import { SongRowsLoading } from "@/components/party/SongRow";
 import { TrackSheet } from "@/components/party/TrackSheet";
 import { artistsOf, refusal, songs, votes } from "@/components/party/words";
+import { isPending, offerProblem, points as count, spendRefusal } from "@/components/points/words";
 import { ProgressBar } from "@/components/ProgressBar";
 import { Screen } from "@/components/Screen";
 import { Text, Title } from "@/components/Text";
@@ -69,6 +70,10 @@ export default function Songs() {
   const left = Math.max(limit - used, 0);
   const closed = party.ending !== null;
   const opens = freesAtMs === null ? "within the hour" : `at ${timeOfDay(freesAtMs)}`;
+  // Out of spots: points buy one more.
+  const extra = party.shop.offers.find((offer) => offer.what === "extraSpot");
+  const extraOnItsWay = isPending(party.shop, "extraSpot", null);
+  const whyNoExtra = extra === undefined ? null : offerProblem(extra, party.points, null);
 
   /** When a song plays, said loosely. Null when that is too far off to say. */
   const plays = (waiting: fissa.Waiting, place: number): string | null => {
@@ -96,6 +101,30 @@ export default function Songs() {
         <Text tone="muted" variant="caption">
           A new spot opens {opens}.
         </Text>
+      )}
+      {left === 0 && !closed && extra !== undefined && (
+        <View style={styles.extra}>
+          {whyNoExtra === null && !extraOnItsWay && (
+            <Button
+              icon="plus-circle"
+              kind="quiet"
+              label={`Get an extra spot for ${count(extra.price)}`}
+              onPress={() => {
+                setProblem(null);
+                act(() => fissa.spend("extraSpot")).catch((error: unknown) => setProblem(spendRefusal(error)));
+              }}
+              size="small"
+              title={`Extra spot · ${count(extra.price)}`}
+            />
+          )}
+          <Text tone="muted" variant="caption" style={styles.fill}>
+            {extraOnItsWay
+              ? "Your extra spot is on its way: it opens when the phone that plays the music says yes."
+              : whyNoExtra === null
+                ? `Or use your points: you have ${party.points}.`
+                : `Points buy an extra spot. ${whyNoExtra}`}
+          </Text>
+        </View>
       )}
     </View>
   ) : (
@@ -201,6 +230,8 @@ export default function Songs() {
         }}
         onVote={(track, vote) => attempt(() => fissa.vote(track, vote))}
         place={openedSong?.place ?? 0}
+        points={party.points}
+        shop={party.shop}
         waiting={openedSong?.waiting ?? null}
       />
     </Screen>
@@ -220,6 +251,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   head: { flexDirection: "row", alignItems: "center", gap: 8, marginLeft: -8, paddingTop: space.s },
   spots: { gap: 10 },
+  extra: { flexDirection: "row", alignItems: "center", gap: 10 },
   spotsHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
   list: { gap: 4, paddingTop: space.s, paddingBottom: space.l },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 72, paddingVertical: 8 },

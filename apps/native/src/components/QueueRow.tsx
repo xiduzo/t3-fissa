@@ -5,6 +5,8 @@ import { radius, useColors } from "@/lib/theme";
 
 import { Cover } from "./Cover";
 import { IconButton } from "./IconButton";
+import { Marks } from "./points/Marks";
+import { marksOf } from "./points/words";
 import { Text } from "./Text";
 
 interface Props {
@@ -36,11 +38,14 @@ export function QueueRow({ waiting, onVote, addedByName, mine, hint, onPress, on
   const cast = (vote: "up" | "down") => onVote(myVote === vote ? "cleared" : vote);
   const second =
     hint ?? [track.artists.join(", "), own ? "yours" : (addedByName ?? "")].filter((text) => text !== "").join(" · ");
+  const marks = marksOf(waiting)
+    .map((mark) => mark.label)
+    .join(", ");
 
   return (
     <Pressable
       accessibilityHint={onLongPress === undefined ? undefined : "Hold for more"}
-      accessibilityLabel={`${track.name}, ${second}, score ${score}`}
+      accessibilityLabel={`${track.name}, ${second}, score ${score}${marks === "" ? "" : `, ${marks}`}`}
       disabled={onPress === undefined && onLongPress === undefined}
       onLongPress={onLongPress}
       onPress={onPress}
@@ -58,6 +63,7 @@ export function QueueRow({ waiting, onVote, addedByName, mine, hint, onPress, on
         >
           {second}
         </Text>
+        <Marks waiting={waiting} />
       </View>
       <View style={styles.votes}>
         <IconButton
