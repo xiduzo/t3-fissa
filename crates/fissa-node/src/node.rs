@@ -1,0 +1,314 @@
+//! A device in the room: it finds the others, and keeps one party in sync
+//! with them.
+//!
+//! There is no relay and no server. Devices reach each other directly, on the
+//! same network.
+
+use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use fissa_core::{wire, Action, Op, Party, Roster};
+use futures_util::StreamExt;
+use p2panda_core::{Body, Hash, Operation, SeqNum, SigningKey, Topic, VerifyingKey};
+use p2panda_net::addrs::{NodeInfo, TrustedTransportInfo};
+use p2panda_net::iroh_endpoint::{EndpointAddr, IrohConfig};
+use p2panda_net::iroh_mdns::MdnsDiscoveryMode;
+use p2panda_net::sync::SyncHandle;
+use p2panda_net::utils::from_verifying_key;
+use p2panda_net::{AddressBook, Discovery, Endpoint, Gossip, LogSync, MdnsDiscovery};
+use p2panda_store::{SqliteStore, SqliteStoreBuilder};
+use p2panda_stream::ingest::{ingest_operation, IngestResult, OooBuffer};
+use p2panda_sync::protocols::TopicLogSyncEvent;
+use thiserror::Error;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+#[derive(Debug, Error)]
+pub enum Error {
+    #[error("the network did not start: {0}")]
+    Network(String),
+    #[error("the store failed: {0}")]
+    Store(String),
+    #[error("the entry could not be written: {0}")]
+    Write(String),
+}
+
+fn network(error: impl Display) -> Error {
+    Error::Network(error.to_string())
+}
+
+pub struct Config {
+    /// Devices only see others with the same id. One id for every Fissa app.
+    pub network_id: [u8; 32],
+    /// Which addresses and ports to listen on.
+    pub bind: IrohConfig,
+    /// Announce this device on the local network and look for others.
+    pub mdns: bool,
+}
+
+/// A device and its connections. Keep it for as long as the app runs:
+/// dropping it stops the network.
+pub struct Node {
+    key: SigningKey,
+    store: SqliteStore,
+    address_book: AddressBook,
+    sync: LogSync<SqliteStore, Topic, ()>,
+    // Held only to keep them running.
+    _endpoint: Endpoint,
+    _mdns: Option<MdnsDiscovery>,
+    _discovery: Discovery,
+    _gossip: Gossip,
+}
+
+impl Node {
+    /// Starts the device's network.
+    ///
+    /// Entries are kept in memory for now, so a party does not survive a
+    /// restart of the app.
+    ///
+    /// # Errors
+    ///
+    /// When a port cannot be bound or a part of the network fails to start.
+    pub async fn start(key: SigningKey, config: Config) -> Result<Self, Error> {
+        let store = SqliteStoreBuilder::memory()
+            .build()
+            .await
+            .map_err(|error| Error::Store(error.to_string()))?;
+        let address_book = AddressBook::builder()
+            .store(store.clone())
+            .spawn()
+            .await
+            .map_err(network)?;
+        let endpoint = Endpoint::builder(address_book.clone())
+            .network_id(config.network_id)
+            .signing_key(key.clone())
+            .config(config.bind)
+            .spawn()
+            .await
+            .map_err(network)?;
+        let mdns = if config.mdns {
+            // Not the default mode: a passive node does not even listen.
+            let mdns = MdnsDiscovery::builder(address_book.clone(), endpoint.clone())
+                .mode(MdnsDiscoveryMode::Active)
+                .spawn()
+                .await
+                .map_err(network)?;
+            Some(mdns)
+        } else {
+            None
+        };
+        let discovery = Discovery::builder(address_book.clone(), endpoint.clone())
+            .spawn()
+            .await
+            .map_err(network)?;
+        let gossip = Gossip::builder(address_book.clone(), endpoint.clone())
+            .spawn()
+            .await
+            .map_err(network)?;
+        let sync = LogSync::builder(store.clone(), endpoint.clone(), gossip.clone())
+            .spawn()
+            .await
+            .map_err(network)?;
+
+        Ok(Self {
+            key,
+            store,
+            address_book,
+            sync,
+            _endpoint: endpoint,
+            _mdns: mdns,
+            _discovery: discovery,
+            _gossip: gossip,
+        })
+    }
+
+    /// This device's identity: the member it is in every party.
+    #[must_use]
+    pub fn id(&self) -> VerifyingKey {
+        self.key.verifying_key()
+    }
+
+    /// Tells the device where another one is, as read from an invite. With
+    /// mDNS on, devices on the same network find each other without this.
+    ///
+    /// # Errors
+    ///
+    /// When the address book refuses the entry.
+    pub async fn know(
+        &self,
+        peer: VerifyingKey,
+        at: impl IntoIterator<Item = SocketAddr>,
+    ) -> Result<(), Error> {
+        let mut address = EndpointAddr::new(from_verifying_key(peer));
+        for socket in at {
+            address = address.with_ip_addr(socket);
+        }
+        let mut info = NodeInfo::new(peer).bootstrap();
+        info.update_transports(TrustedTransportInfo::from(address).into())
+            .map_err(network)?;
+        self.address_book
+            .insert_node_info(info)
+            .await
+            .map(drop)
+            .map_err(network)
+    }
+
+    /// Joins a party and starts syncing it with every device that has it.
+    ///
+    /// # Errors
+    ///
+    /// When sync for the topic cannot be started.
+    pub async fn join(&self, topic: Topic, roster: Roster) -> Result<Fissa, Error> {
+        let handle = self.sync.stream(topic, true).await.map_err(network)?;
+        let mut events = handle.subscribe().await.map_err(network)?;
+        let state = Arc::new(Mutex::new(State::default()));
+        let (changed, _) = watch::channel(0);
+
+        let receiver = tokio::spawn({
+            let store = self.store.clone();
+            let state = Arc::clone(&state);
+            let changed = changed.clone();
+            async move {
+                // Entries can arrive ahead of the ones before them. They wait
+                // here until their log has no gap.
+                let early = OooBuffer::new();
+                while let Some(event) = events.next().await {
+                    // An error means this subscriber fell behind and events
+                    // were dropped. The next sync session brings them again.
+                    let Ok(event) = event else { continue };
+                    let TopicLogSyncEvent::OperationReceived { operation, .. } = event.event else {
+                        continue;
+                    };
+                    let arrived =
+                        ingest_operation(&store, Some(&early), &operation, &topic, &topic, false)
+                            .await;
+                    let entries = match arrived {
+                        Ok(IngestResult::Inserted) => vec![*operation],
+                        Ok(IngestResult::Ordered(entries)) => entries,
+                        // A repeat, an entry still waiting for the one before
+                        // it, or one that is not what its author signed.
+                        Ok(_) | Err(_) => continue,
+                    };
+                    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                    for entry in &entries {
+                        state.take(entry);
+                    }
+                    drop(state);
+                    changed.send_modify(|version| *version += 1);
+                }
+            }
+        });
+
+        Ok(Fissa {
+            topic,
+            key: self.key.clone(),
+            store: self.store.clone(),
+            roster,
+            handle,
+            head: tokio::sync::Mutex::new(None),
+            state,
+            changed,
+            receiver,
+        })
+    }
+}
+
+/// The operations of one party, as far as this device has them.
+#[derive(Default)]
+struct State {
+    ops: BTreeMap<Hash, Op>,
+}
+
+impl State {
+    /// Reads a stored entry into the party. An entry whose body this version
+    /// does not know stays in the store, and is passed on, but is not folded.
+    fn take(&mut self, entry: &Operation) {
+        let body = entry.body.as_ref().map(Body::as_bytes);
+        if let Ok(op) = wire::read(&entry.header.encode(), body) {
+            self.ops.insert(op.id, op);
+        }
+    }
+}
+
+/// One party on this device. Dropping it stops syncing the party.
+pub struct Fissa {
+    topic: Topic,
+    key: SigningKey,
+    store: SqliteStore,
+    roster: Roster,
+    handle: SyncHandle<Operation, TopicLogSyncEvent>,
+    /// The last entry of this device's own log. Held across a write, so two
+    /// actions cannot claim the same position.
+    head: tokio::sync::Mutex<Option<(SeqNum, Hash)>>,
+    state: Arc<Mutex<State>>,
+    changed: watch::Sender<u64>,
+    receiver: JoinHandle<()>,
+}
+
+impl Fissa {
+    /// Does something in the party: signs it, stores it and sends it to the
+    /// devices that are connected. The others get it when they next sync.
+    ///
+    /// # Errors
+    ///
+    /// When the entry cannot be written or stored.
+    pub async fn act(&self, action: Action) -> Result<Op, Error> {
+        let mut head = self.head.lock().await;
+        let entry = wire::write(&self.key, *head, now(), action)
+            .map_err(|error| Error::Write(error.to_string()))?;
+        ingest_operation(&self.store, None, &entry, &self.topic, &self.topic, false)
+            .await
+            .map_err(|error| Error::Store(error.to_string()))?;
+        *head = Some((entry.header.seq_num, entry.hash));
+        drop(head);
+
+        let body = entry.body.as_ref().map(Body::as_bytes);
+        let op = wire::read(&entry.header.encode(), body)
+            .map_err(|error| Error::Write(error.to_string()))?;
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ops
+            .insert(op.id, op.clone());
+        self.changed.send_modify(|version| *version += 1);
+
+        // Reaches the devices connected right now. It is already stored, so a
+        // failure here costs nothing: sync delivers it later.
+        let _ = self.handle.publish(entry);
+        Ok(op)
+    }
+
+    /// The party as this device sees it now.
+    #[must_use]
+    pub fn party(&self) -> Party {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        Party::fold(&self.roster, state.ops.values())
+    }
+
+    /// Changes whenever the party may have changed. Wait on it instead of
+    /// polling.
+    #[must_use]
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+}
+
+impl Drop for Fissa {
+    fn drop(&mut self) {
+        self.receiver.abort();
+    }
+}
+
+/// The device's clock, in microseconds.
+fn now() -> u64 {
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    u64::try_from(since_epoch.as_micros()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests;
