@@ -23,6 +23,8 @@ unwrap_used = "warn"
 # Pinned to the exact version, as in yapyap: two peers on different p2panda
 # lines do not sync, and nothing reports it.
 p2panda-core = "=0.8.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 # The browser build. getrandom 0.2 refuses wasm32-unknown-unknown unless told
 # where randomness comes from; p2panda-core pulls it in for key generation.

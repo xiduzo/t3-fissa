@@ -200,6 +200,8 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "p2panda-core",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
