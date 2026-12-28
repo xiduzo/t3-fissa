@@ -20,7 +20,6 @@ import { ProgressBar } from "@/components/ProgressBar";
 import { QueueRow } from "@/components/QueueRow";
 import { Row } from "@/components/Row";
 import { Screen } from "@/components/Screen";
-import { SearchField } from "@/components/SearchField";
 import { Segmented } from "@/components/Segmented";
 import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
@@ -107,7 +106,6 @@ function Line({ children }: { children: ReactNode }) {
 
 export default function Gallery() {
   const [chip, setChip] = useState<"room" | "playlists" | "recent">("room");
-  const [query, setQuery] = useState("");
   const [spots, setSpots] = useState(5);
   const [skipAt, setSkipAt] = useState(-3);
   const [duels, setDuels] = useState(true);
@@ -317,8 +315,7 @@ export default function Gallery() {
         </View>
       </Section>
 
-      <Section name="Search and chips">
-        <SearchField onChangeText={setQuery} value={query} />
+      <Section name="Segments">
         <Segmented
           onChange={setChip}
           options={[

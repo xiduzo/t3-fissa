@@ -13,7 +13,7 @@ import { fillMaxWidth, height, size as sized } from "@expo/ui/jetpack-compose/mo
 import { useColors } from "@/lib/theme";
 
 import type { ButtonProps } from "./Button.types";
-import { drawables } from "./drawables.android";
+import { drawables } from "./drawables";
 import { Native } from "./Native";
 import { useOnLight } from "./Surface";
 

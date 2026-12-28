@@ -1,5 +1,6 @@
-// The Material Symbols a Compose button can show: vector drawables, one file per
-// icon, so only these are in the app. A button with another icon shows none.
+// The Material Symbols a Compose control can show (a button, a list row):
+// vector drawables, one file per icon, so only these are in the app. A control
+// with another icon shows none.
 
 import add from "@expo/material-symbols/add.xml";
 import arrowBack from "@expo/material-symbols/arrow_back.xml";
@@ -25,6 +26,10 @@ import sensors from "@expo/material-symbols/sensors.xml";
 import share from "@expo/material-symbols/share.xml";
 import skipNext from "@expo/material-symbols/skip_next.xml";
 import speaker from "@expo/material-symbols/speaker.xml";
+import edit from "@expo/material-symbols/edit.xml";
+import error from "@expo/material-symbols/error.xml";
+import person from "@expo/material-symbols/person.xml";
+import headphones from "@expo/material-symbols/headphones.xml";
 
 import type { IconName } from "./Icon";
 
@@ -53,4 +58,8 @@ export const drawables: Partial<Record<IconName, number>> = {
   "user-plus": personAdd,
   "user-x": personRemove,
   zap: bolt,
+  "edit-2": edit,
+  "alert-circle": error,
+  user: person,
+  headphones: headphones,
 };

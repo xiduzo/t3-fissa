@@ -20,12 +20,17 @@ The designs are on the page "New design" of `fissa.pen`. The code is in `apps/na
 | Part | What it is on the device | Where |
 |---|---|---|
 | The party's tabs | `NativeTabs`: the system tab bar, with the people count as its badge | `app/(party)/_layout.tsx` |
-| Header, back, close | The native stack header, without a title. iOS modals get a `Stack.Toolbar` Close button; Android has its back arrow | `app/_layout.tsx`, `CloseButton` |
+| Header, back, close | The native stack header. iOS modals get a `Stack.Toolbar` Close button; Android has its back arrow | `app/_layout.tsx`, `CloseButton` |
+| Search | The header's search bar (`Stack.SearchBar`). The list under it is the screen's one scroll view, so iOS can move it under the header | `app/(party)/add/` |
+| Settings | The system's grouped list: `FieldGroup` with `ListItem` rows (a SwiftUI form, a Material connected list) | `app/(party)/rules.tsx` |
+| A question | `ask`, `askThen` and `tell`: the system alert on iOS, a Material 3 dialog on Android (`Asker`, in the root layout) | `lib/ask.ts` |
+| What to do with one thing | A system menu on the thing itself (`MenuView`), such as a face in "Who's here" | `PersonTile` |
 | `Button` | SwiftUI `Button` (prominent, bordered, borderless), Compose `Button`, `OutlinedButton`, `FilledTonalButton`, `TextButton` | `Button.ios.tsx`, `Button.android.tsx` |
 | `Toggle` | The system switch | `Toggle.tsx` |
 | `Stepper` | A number in the system menu (`MenuView`) | `Stepper.tsx` |
 | `Segmented` | The system segmented control; Material segmented buttons on Android | `Segmented.tsx`, `Segmented.android.tsx` |
 | `Sheet` | The system bottom sheet. Its content is React Native inside an `RNHostView`: without that host it is drawn but does not answer a touch | `Sheet.tsx` |
+| `Icon`, `Glyph` | SF Symbols on iOS, Material Symbols on Android. `Icon` in a React Native view, `Glyph` inside a platform control | `Icon.tsx`, `Glyph.tsx` |
 
 Rules for a native part:
 
@@ -33,10 +38,13 @@ Rules for a native part:
 - Text on the accent is `onAccent`, also where the platform would write white: the accents are too bright for white.
 - If the platform has no colour option that can be read, the part keeps the system's colours (the iOS segmented control).
 - `Button.tsx` is the drawn fallback for the web. Do not use it as the model for new work.
+- A sheet is for a choice with content (a list of people, a text field, a switch). A plain yes or no is `ask`.
+- The root layout sets a dark navigation theme. Without it iOS draws the header's glass, buttons and search field for a light screen.
+- In a platform list, a React Native control at the end of a row needs an `RNHostView` on Android (iOS adds it). The shared `Picker` and a `Switch` with a `label` take the whole row on Android: use `Stepper` and a `Switch` without label.
 
 Ours, and drawn by us, is what only Fissa has: what plays now, queue rows and votes, the duel, covers, faces, pills, banners and cards.
 
-Not native yet: the search field on Add, the rows of Room rules (a plain card, not a system list), confirmations that are still sheets, the wrap-up screen, and the icons (Feather, not SF Symbols and Material Symbols; an Android button shows no icon).
+Not native yet: the wrap-up screen's choices (drawn radio rows), the rows of the name, speaker and points screens (`Row`), and the progress bar. The Queue and People tabs keep a drawn title; Add has the header's.
 
 ## Colour
 
@@ -103,7 +111,7 @@ Inter, four weights, loaded in `app/_layout.tsx`. Android does not pick a custom
 
 ## Icons
 
-Feather, from `@expo/vector-icons`, through `Icon` (`<Icon name="arrow-up" size={20} />`, names typed as `IconName`). Sizes: 14 in small buttons and steppers, 16 in vote arrows, 18 in rows, 20 in buttons and tabs. No emoji as icons.
+The platform's symbols, through `Icon` (`<Icon name="arrow-up" size={20} />`). A name is the app's own (`IconName`); `symbols` in `Icon.tsx` gives each its SF Symbol and its Material Symbol, and a new icon is a new line there. iOS has the symbols in the system. Android draws them from the Material Symbols font that `expo-symbols` brings; a Compose control (a button, a list row) needs a drawable from `@expo/material-symbols`, listed in `drawables.android.ts`. Sizes: 14 in small buttons and steppers, 16 in vote arrows, 18 in rows, 20 in buttons. No emoji as icon.
 
 ## Components
 
@@ -121,7 +129,7 @@ Feather, from `@expo/vector-icons`, through `Icon` (`<Icon name="arrow-up" size=
 | `Sheet` | The system sheet, `light` or `dark` |
 | `Row` | Icon, label, hint, and a value, control or chevron at the right |
 | `Stepper`, `Toggle` | A number menu and a switch for the right of a `Row` |
-| `SearchField`, `Segmented` | The search field and the segmented control under it |
+| `Segmented` | The segmented control under the search bar and on the points screen |
 | `ProgressBar`, `Skeleton` | Progress, also in segments; a loading placeholder |
 | `EmptyState` | Icon, title, body, one or two actions; `boxed` for a dashed card |
 | `NowPlaying` | The card with what plays; a dashed card when nothing does |

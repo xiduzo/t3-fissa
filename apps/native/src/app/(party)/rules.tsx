@@ -1,39 +1,41 @@
 // The Settings tab: the room's rules, which only the host changes, and what
 // each member decides for themselves: their name, Spotify, leaving.
 
+import { FieldGroup, Host, ListItem, Text as NativeText, RNHostView, Switch } from "@expo/ui";
 import { Redirect, router } from "expo-router";
 import * as fissa from "fissa-node";
-import { useRef, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { type ReactElement, useRef, useState } from "react";
+import { Platform, StyleSheet, View } from "react-native";
 
-import { Button } from "@/components/Button";
+import { clearList, rowFill } from "@/components/formLook";
+import { Glyph } from "@/components/Glyph";
 import { Column } from "@/components/host/Column";
 import { LeaveSheet } from "@/components/host/LeaveSheet";
 import { NameSheet } from "@/components/host/NameSheet";
 import { Problem } from "@/components/host/Problem";
-import { Section } from "@/components/host/Section";
 import { useAttempt } from "@/components/host/useAttempt";
-import { Row } from "@/components/Row";
+import type { IconName } from "@/components/Icon";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
 import { Stepper } from "@/components/Stepper";
 import { Title } from "@/components/Text";
-import { Toggle } from "@/components/Toggle";
 import { askThen } from "@/lib/ask";
 import { partyName, personName } from "@/lib/format";
 import { useParty } from "@/lib/party";
 import { signIn, signOut } from "@/lib/spotify";
+import { space, useColors } from "@/lib/theme";
 
 /** How often a duel comes when the host turns duels on. */
 const DUEL_EVERY = 6;
 
-/** A number as the stepper shows it, with a real minus sign. */
+/** A number as the menu shows it, with a real minus sign. */
 function plain(value: number): string {
   return value < 0 ? `−${-value}` : String(value);
 }
 
 export default function RulesScreen() {
   const party = useParty();
+  const color = useColors();
   // What the host just chose, shown until the node has it.
   const [draft, setDraft] = useState<fissa.Rules | null>(null);
   const sent = useRef(0);
@@ -98,152 +100,182 @@ export default function RulesScreen() {
     });
   };
 
+  const icon = (name: IconName) => <Glyph color={color.accent} name={name} />;
+  const value = (text: string) => <NativeText textStyle={{ color: color.muted }}>{text}</NativeText>;
+  const row = rowFill(color.raised);
+  // A React Native control at the end of a row. iOS hosts it by itself.
+  const control = (node: ReactElement) =>
+    Platform.OS === "android" ? <RNHostView matchContents>{node}</RNHostView> : node;
+
   return (
-    <Screen scroll tabbed>
-      <Column>
+    <Screen padded={false} tabbed>
+      <View style={styles.head}>
         <Title>Room rules</Title>
         <Problem text={problem} />
+      </View>
+      {/* The platform's own settings list: a SwiftUI form, a Material list. */}
+      <Host colorScheme="dark" seedColor={color.accent} style={styles.fill}>
+        <FieldGroup modifiers={clearList} style={{ backgroundColor: color.background }}>
+          <FieldGroup.Section title="The room">
+            <ListItem
+              leading={icon("edit-2")}
+              modifiers={row}
+              onPress={party.isHost && party.rules !== null ? () => show("name") : undefined}
+              trailing={value(partyName(party))}
+            >
+              Name
+            </ListItem>
+            <ListItem
+              leading={icon("speaker")}
+              modifiers={row}
+              onPress={party.isHost || party.signedIn ? () => router.push("/speaker") : undefined}
+              supportingText={`Host: ${party.isHost ? "you" : host}`}
+              trailing={value(playsOn)}
+            >
+              Plays on
+            </ListItem>
+            <ListItem leading={icon("user-plus")} modifiers={row} onPress={() => router.push("/invite")}>
+              Invite people
+            </ListItem>
+          </FieldGroup.Section>
 
-        <Section label="The room">
-          <Row
-            icon="edit-2"
-            label="Name"
-            onPress={party.isHost && party.rules !== null ? () => show("name") : undefined}
-            value={partyName(party)}
-          />
-          <Row
-            hint={`Host: ${party.isHost ? "you" : host}`}
-            icon="speaker"
-            label="Plays on"
-            onPress={party.isHost || party.signedIn ? () => router.push("/speaker") : undefined}
-            value={playsOn}
-          />
-          <Row divider={false} icon="user-plus" label="Invite people" onPress={() => router.push("/invite")} />
-        </Section>
+          {rules === null ? (
+            // A guest sees the rules once the host's have arrived.
+            <FieldGroup.Section title="The queue">
+              <ListItem leading={icon("music")} modifiers={row}>
+                Getting the room's rules
+              </ListItem>
+            </FieldGroup.Section>
+          ) : (
+            <FieldGroup.Section title="The queue">
+              <ListItem
+                leading={icon("music")}
+                modifiers={row}
+                supportingText={rules.spotsPerHour === 0 ? "no limit" : "every hour"}
+                trailing={
+                  party.isHost ? (
+                    control(
+                      <Stepper
+                        format={(each) => (each === 0 ? "∞" : String(each))}
+                        label="Songs per person every hour"
+                        max={20}
+                        min={0}
+                        onChange={(spotsPerHour) => change({ spotsPerHour })}
+                        value={rules.spotsPerHour}
+                      />,
+                    )
+                  ) : (
+                    value(rules.spotsPerHour === 0 ? "No limit" : String(rules.spotsPerHour))
+                  )
+                }
+              >
+                Songs per person
+              </ListItem>
+              <ListItem
+                leading={icon("skip-forward")}
+                modifiers={row}
+                supportingText={rules.skipAt === 0 ? "never" : "votes down"}
+                trailing={
+                  party.isHost ? (
+                    control(
+                      <Stepper
+                        format={(each) => (each === 0 ? "Off" : plain(each))}
+                        label="Skip a song at this many votes down"
+                        max={0}
+                        min={-10}
+                        onChange={(skipAt) => change({ skipAt })}
+                        value={rules.skipAt}
+                      />,
+                    )
+                  ) : (
+                    value(rules.skipAt === 0 ? "Off" : plain(rules.skipAt))
+                  )
+                }
+              >
+                Skip a song at
+              </ListItem>
+              <ListItem
+                leading={icon("zap")}
+                modifiers={row}
+                supportingText={rules.duelEvery === null ? "off" : `every ${rules.duelEvery} songs`}
+                trailing={
+                  party.isHost ? (
+                    <Switch
+                      onValueChange={(on) => change({ duelEvery: on ? DUEL_EVERY : null })}
+                      value={rules.duelEvery !== null}
+                    />
+                  ) : (
+                    value(rules.duelEvery === null ? "Off" : "On")
+                  )
+                }
+              >
+                Song duels
+              </ListItem>
+              <ListItem
+                leading={icon("alert-circle")}
+                modifiers={row}
+                trailing={
+                  party.isHost ? (
+                    <Switch onValueChange={(explicit) => change({ explicit })} value={rules.explicit} />
+                  ) : (
+                    value(rules.explicit ? "Allowed" : "Kept out")
+                  )
+                }
+              >
+                Explicit songs
+              </ListItem>
+              {!party.isHost && (
+                <FieldGroup.SectionFooter>
+                  <NativeText textStyle={{ color: color.faint, fontSize: 13 }}>
+                    {`Only the host changes these. Tonight that is ${host}.`}
+                  </NativeText>
+                </FieldGroup.SectionFooter>
+              )}
+            </FieldGroup.Section>
+          )}
 
-        {rules === null ? (
-          // A guest sees the rules once the host's have arrived.
-          <Section label="The queue" note="Getting the room's rules.">
-            <View style={styles.loading}>
-              <Skeleton height={20} width="70%" />
-              <Skeleton height={20} width="55%" />
-            </View>
-          </Section>
-        ) : party.isHost ? (
-          <Section label="The queue">
-            <Row
-              hint={rules.spotsPerHour === 0 ? "no limit" : "every hour"}
-              icon="music"
-              label="Songs per person"
-              right={
-                <Stepper
-                  format={(value) => (value === 0 ? "∞" : String(value))}
-                  label="Songs per person every hour"
-                  max={20}
-                  min={0}
-                  onChange={(spotsPerHour) => change({ spotsPerHour })}
-                  value={rules.spotsPerHour}
-                />
+          <FieldGroup.Section title="You">
+            <ListItem
+              leading={icon("user")}
+              modifiers={row}
+              onPress={() => router.push("/name")}
+              trailing={value(party.profile === null ? "Not set" : personName(party.profile.name))}
+            >
+              Your name
+            </ListItem>
+            <ListItem
+              leading={icon("headphones")}
+              modifiers={row}
+              onPress={party.signedIn ? leaveSpotify : () => void attempt(() => signIn(false))}
+              supportingText={
+                party.iAmThePlayer
+                  ? "The music plays from this device"
+                  : party.signedIn
+                    ? "You can search for songs"
+                    : "Sign in to search for songs"
               }
-            />
-            <Row
-              hint={rules.skipAt === 0 ? "never" : "votes down"}
-              icon="skip-forward"
-              label="Skip a song at"
-              right={
-                <Stepper
-                  format={(value) => (value === 0 ? "Off" : plain(value))}
-                  label="Skip a song at this many votes down"
-                  max={0}
-                  min={-10}
-                  onChange={(skipAt) => change({ skipAt })}
-                  value={rules.skipAt}
-                />
-              }
-            />
-            <Row
-              hint={rules.duelEvery === null ? "off" : `every ${rules.duelEvery} songs`}
-              icon="zap"
-              label="Song duels"
-              right={
-                <Toggle
-                  label="Song duels"
-                  onChange={(on) => change({ duelEvery: on ? DUEL_EVERY : null })}
-                  value={rules.duelEvery !== null}
-                />
-              }
-            />
-            <Row
-              divider={false}
-              icon="alert-circle"
-              label="Explicit songs"
-              right={
-                <Toggle label="Explicit songs" onChange={(explicit) => change({ explicit })} value={rules.explicit} />
-              }
-            />
-          </Section>
-        ) : (
-          <Section label="The queue" note={`Only the host changes these. Tonight that is ${host}.`}>
-            <Row
-              hint={rules.spotsPerHour === 0 ? "no limit" : "every hour"}
-              icon="music"
-              label="Songs per person"
-              value={rules.spotsPerHour === 0 ? "No limit" : String(rules.spotsPerHour)}
-            />
-            <Row
-              hint={rules.skipAt === 0 ? "never" : "votes down"}
-              icon="skip-forward"
-              label="Skip a song at"
-              value={rules.skipAt === 0 ? "Off" : plain(rules.skipAt)}
-            />
-            <Row
-              hint={rules.duelEvery === null ? "off" : `every ${rules.duelEvery} songs`}
-              icon="zap"
-              label="Song duels"
-              value={rules.duelEvery === null ? "Off" : "On"}
-            />
-            <Row
-              divider={false}
-              icon="alert-circle"
-              label="Explicit songs"
-              value={rules.explicit ? "Allowed" : "Kept out"}
-            />
-          </Section>
-        )}
+              trailing={value(party.signedIn ? "Signed in" : "Sign in")}
+            >
+              Spotify
+            </ListItem>
+          </FieldGroup.Section>
 
-        <Section label="You">
-          <Row
-            icon="user"
-            label="Your name"
-            onPress={() => router.push("/name")}
-            value={party.profile === null ? "Not set" : personName(party.profile.name)}
-          />
-          <Row
-            divider={false}
-            hint={
-              party.iAmThePlayer
-                ? "The music plays from this device"
-                : party.signedIn
-                  ? "You can search for songs"
-                  : "Sign in to search for songs"
-            }
-            icon="headphones"
-            label="Spotify"
-            onPress={party.signedIn ? leaveSpotify : () => void attempt(() => signIn(false))}
-            value={party.signedIn ? "Signed in" : "Sign in"}
-          />
-        </Section>
-
-        {party.isHost && (
-          <Button
-            icon="moon"
-            kind="outline"
-            title={party.ending === null ? "Wrap up the night" : "See how the night ends"}
-            onPress={() => router.push("/wrap-up")}
-          />
-        )}
-        <Button icon="log-out" kind="ghost" title="Leave fissa" tone="problem" onPress={() => show("leave")} />
-      </Column>
+          <FieldGroup.Section>
+            {party.isHost && (
+              <ListItem leading={icon("moon")} modifiers={row} onPress={() => router.push("/wrap-up")}>
+                {party.ending === null ? "Wrap up the night" : "See how the night ends"}
+              </ListItem>
+            )}
+            <ListItem
+              leading={<Glyph color={color.problem} name="log-out" />}
+              modifiers={row}
+              onPress={() => show("leave")}
+            >
+              <NativeText textStyle={{ color: color.problem }}>Leave fissa</NativeText>
+            </ListItem>
+          </FieldGroup.Section>
+        </FieldGroup>
+      </Host>
 
       {party.rules !== null && (
         <NameSheet
@@ -269,5 +301,6 @@ export default function RulesScreen() {
 }
 
 const styles = StyleSheet.create({
-  loading: { gap: 12, paddingVertical: 12 },
+  head: { paddingHorizontal: space.l, gap: space.s },
+  fill: { flex: 1 },
 });
