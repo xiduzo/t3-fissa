@@ -1,0 +1,118 @@
+use super::*;
+
+fn answer(op: &str, request: Option<Value>) -> Value {
+    let request = request.map(|request| request.to_string());
+    serde_json::from_str(&call(op, request.as_deref())).expect("an answer is JSON")
+}
+
+/// The node is one per process, so everything that needs it is one test.
+#[test]
+fn a_party_through_the_door() {
+    assert_eq!(answer("view", None)["code"], "not-started");
+    assert_eq!(
+        answer("start", Some(json!({ "secret": "nope" })))["code"],
+        "bad-request"
+    );
+
+    let started = answer("start", Some(json!({ "mdns": false })));
+    let me = started["value"]["me"].as_str().expect("a key").to_owned();
+    let secret = started["value"]["secret"].as_str().expect("a secret");
+    assert_eq!((me.len(), secret.len()), (64, 64));
+    assert_eq!(
+        answer("start", None)["value"]["me"],
+        me,
+        "a second start says who is already running"
+    );
+
+    let invite = answer("host", None)["value"]
+        .as_str()
+        .expect("an invite")
+        .to_owned();
+    let track = json!({
+        "id": "4uLU6hMCjMI75M1A2tKUQC",
+        "name": "Never Gonna Give You Up",
+        "artists": ["Rick Astley"],
+        "image": null,
+        "durationMs": 213_573,
+    });
+    assert_eq!(
+        answer("add", Some(json!({ "track": track }))),
+        json!({ "value": null })
+    );
+    let voted = answer(
+        "vote",
+        Some(json!({ "track": "4uLU6hMCjMI75M1A2tKUQC", "vote": "up" })),
+    );
+    assert_eq!(voted, json!({ "value": null }));
+
+    let view = &answer("view", None)["value"];
+    assert_eq!(view["me"], me);
+    assert_eq!(view["invite"], invite);
+    assert_eq!(view["queue"][0]["track"]["name"], "Never Gonna Give You Up");
+    assert_eq!(view["queue"][0]["myVote"], "up");
+    assert_eq!(view["queue"][0]["score"], 1);
+    assert_eq!(answer("version", None)["value"], view["version"]);
+
+    assert_eq!(
+        answer("search", Some(json!({ "query": "rick" })))["code"],
+        "not-signed-in"
+    );
+    assert_eq!(answer("skip", None)["code"], "nothing-playing");
+    assert_eq!(
+        answer("join", Some(json!({ "invite": "hello" })))["code"],
+        "bad-invite"
+    );
+    answer("leave", None);
+    assert_eq!(answer("view", None)["value"]["invite"], Value::Null);
+}
+
+#[test]
+fn an_unknown_operation_is_refused() {
+    assert_eq!(answer("dance", None)["code"], "unknown-operation");
+}
+
+#[test]
+fn a_request_that_is_not_json_is_refused() {
+    let refused: Value = serde_json::from_str(&call("join", Some("{"))).expect("JSON");
+
+    assert_eq!(refused["code"], "bad-request");
+}
+
+#[test]
+fn a_secret_reads_back_as_it_was_written() {
+    let secret: [u8; 32] = std::array::from_fn(|at| u8::try_from(at * 7).expect("small"));
+
+    assert_eq!(unhex(&hex(&secret)).ok(), Some(secret));
+    assert!(unhex("zz").is_err());
+    assert!(unhex(&"é".repeat(32)).is_err());
+}
+
+#[test]
+fn the_c_functions_carry_a_call_and_its_answer() {
+    let op = CString::new("dance").expect("no NUL");
+
+    // SAFETY: `op` is a valid C string and a null request is allowed.
+    let raw = unsafe { fissa_call(op.as_ptr(), std::ptr::null()) };
+    assert!(!raw.is_null());
+    // SAFETY: `raw` came from `fissa_call` and is not freed yet.
+    let answer: Value =
+        serde_json::from_str(unsafe { CStr::from_ptr(raw) }.to_str().expect("UTF-8"))
+            .expect("JSON");
+    // SAFETY: `raw` came from `fissa_call` and is freed once.
+    unsafe { fissa_string_free(raw) };
+    assert_eq!(answer["code"], "unknown-operation");
+
+    // SAFETY: null is allowed for both.
+    let raw = unsafe { fissa_call(std::ptr::null(), std::ptr::null()) };
+    // SAFETY: `raw` came from `fissa_call` and is not freed yet.
+    let answer: Value =
+        serde_json::from_str(unsafe { CStr::from_ptr(raw) }.to_str().expect("UTF-8"))
+            .expect("JSON");
+    // SAFETY: `raw` came from `fissa_call` and is freed once; null is a no-op.
+    unsafe {
+        fissa_string_free(raw);
+        fissa_string_free(std::ptr::null_mut());
+    }
+    assert_eq!(answer["code"], "no-operation");
+    assert_eq!(fissa_abi_version(), ABI_VERSION);
+}

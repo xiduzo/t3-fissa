@@ -248,3 +248,15 @@ async fn a_dead_refresh_token_means_signing_in_again() {
 
     assert!(matches!(error, Error::SignedOut), "{error:?}");
 }
+
+/// Talks to the real Spotify, so it is not part of the gates. Run it by hand
+/// after touching the TLS set-up: `cargo test -- --ignored`.
+#[tokio::test]
+#[ignore = "needs the internet"]
+async fn the_real_spotify_answers_over_tls() {
+    let refused = Spotify::new("not-a-token")
+        .track(&TrackId("4uLU6hMCjMI75M1A2tKUQC".to_owned()))
+        .await;
+
+    assert!(matches!(refused, Err(Error::SignedOut)), "{refused:?}");
+}

@@ -20,6 +20,13 @@ updates:
     ignore:
       - dependency-name: "p2panda-*"
 
+  - package-ecosystem: "cargo"
+    directory: "/crates/fissa-mobile"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "p2panda-*"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
