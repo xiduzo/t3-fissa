@@ -9,9 +9,13 @@
 
 pub mod op;
 pub mod party;
+pub mod player;
 pub mod roster;
+#[cfg(test)]
+mod testing;
 pub mod wire;
 
 pub use op::{Action, Op, TrackId, Vote};
-pub use party::{Party, Play, Player, Queued, SKIP_PENALTY, STARTING_BALANCE};
+pub use party::{Party, Play, Player, Queued, Unsettled, SKIP_PENALTY, STARTING_BALANCE};
+pub use player::{step, Step, TAKEOVER_AFTER};
 pub use roster::{Role, Roster};

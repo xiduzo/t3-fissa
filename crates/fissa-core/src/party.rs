@@ -39,6 +39,17 @@ pub const SKIP_PENALTY: i64 = -5;
 pub struct Player {
     pub member: VerifyingKey,
     pub term: u64,
+    /// The member's clock when they claimed the term, in microseconds.
+    pub claimed_at: u64,
+}
+
+/// A spend the player has not answered yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsettled {
+    /// Id of the `Spend` operation.
+    pub id: Hash,
+    pub by: VerifyingKey,
+    pub amount: u32,
 }
 
 /// A track the player started.
@@ -70,6 +81,8 @@ pub struct Party {
     pub plays: Vec<Play>,
     /// What plays next, first to last.
     pub queue: Vec<Queued>,
+    /// Spends waiting for the player's answer, oldest first.
+    pub unsettled: Vec<Unsettled>,
     rounds: BTreeMap<TrackId, u32>,
     earned: BTreeMap<VerifyingKey, i64>,
 }
@@ -165,7 +178,8 @@ impl Party {
             }
         }
 
-        for (member, amount) in accepted_spends(&ops, &holders) {
+        let (accepted, unsettled) = spends(&ops, &holders);
+        for (member, amount) in accepted {
             *earned.entry(member).or_default() -= amount;
         }
 
@@ -184,12 +198,10 @@ impl Party {
             .collect();
 
         Self {
-            player: holders.last_key_value().map(|(term, member)| Player {
-                member: *member,
-                term: *term,
-            }),
+            player: player(&ops, &holders),
             plays,
             queue,
+            unsettled,
             rounds: rounds
                 .into_iter()
                 .map(|(track, round)| (track.clone(), round))
@@ -318,11 +330,27 @@ fn tally(cast: Option<&Cast>, except: Option<&VerifyingKey>) -> i64 {
         .sum()
 }
 
-/// Spends the player accepted: who pays, and how much.
-fn accepted_spends(
+/// The player: the holder of the highest term.
+fn player(ops: &BTreeMap<Hash, &Op>, holders: &BTreeMap<u64, VerifyingKey>) -> Option<Player> {
+    let (term, member) = holders.last_key_value()?;
+    // In id order the first claim found is the one that won the term.
+    let claim = ops.values().find(|op| {
+        op.author == *member
+            && matches!(op.action, Action::ClaimPlayer { term: claimed } if claimed == *term)
+    })?;
+    Some(Player {
+        member: *member,
+        term: *term,
+        claimed_at: claim.timestamp,
+    })
+}
+
+/// Spends by what the player said: the accepted ones as who pays and how
+/// much, and the ones still waiting for an answer.
+fn spends(
     ops: &BTreeMap<Hash, &Op>,
     holders: &BTreeMap<u64, VerifyingKey>,
-) -> Vec<(VerifyingKey, i64)> {
+) -> (Vec<(VerifyingKey, i64)>, Vec<Unsettled>) {
     let mut answers: Vec<(u64, u64, Hash, Hash, bool)> = ops
         .values()
         .filter_map(|op| match op.action {
@@ -343,17 +371,24 @@ fn accepted_spends(
         settled.entry(spend).or_insert(accepted);
     }
 
-    settled
+    let mut accepted = Vec::new();
+    let mut waiting = Vec::new();
+    for op in ops.values() {
+        let Action::Spend { amount } = op.action else {
+            continue;
+        };
+        match settled.get(&op.id) {
+            Some(true) => accepted.push((op.author, i64::from(amount))),
+            Some(false) => {}
+            None => waiting.push((op.timestamp, op.id, op.author, amount)),
+        }
+    }
+    waiting.sort_unstable();
+    let unsettled = waiting
         .into_iter()
-        .filter(|(_, accepted)| *accepted)
-        .filter_map(|(spend, _)| {
-            let op = ops.get(&spend)?;
-            match op.action {
-                Action::Spend { amount } => Some((op.author, i64::from(amount))),
-                _ => None,
-            }
-        })
-        .collect()
+        .map(|(_, id, by, amount)| Unsettled { id, by, amount })
+        .collect();
+    (accepted, unsettled)
 }
 
 #[cfg(test)]

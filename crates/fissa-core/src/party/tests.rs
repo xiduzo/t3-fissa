@@ -1,98 +1,5 @@
-use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use p2panda_core::SigningKey;
-
 use super::*;
-
-/// One clock for every test member, so a later operation has a later time.
-static CLOCK: AtomicU64 = AtomicU64::new(1);
-
-/// A member and their log.
-struct Member {
-    key: VerifyingKey,
-    seq: Cell<u64>,
-}
-
-impl Member {
-    fn new() -> Self {
-        Self {
-            key: SigningKey::generate().verifying_key(),
-            seq: Cell::new(0),
-        }
-    }
-
-    fn op(&self, action: Action) -> Op {
-        let seq = self.seq.get();
-        self.seq.set(seq + 1);
-        Op {
-            id: Hash::digest(format!("{}/{seq}", self.key.to_hex())),
-            author: self.key,
-            seq,
-            timestamp: CLOCK.fetch_add(1, Ordering::Relaxed),
-            action,
-        }
-    }
-
-    fn add(&self, id: &str) -> Op {
-        self.add_for(id, 0)
-    }
-
-    fn add_for(&self, id: &str, round: u32) -> Op {
-        self.op(Action::AddTrack {
-            track: track(id),
-            round,
-        })
-    }
-
-    fn vote(&self, id: &str, round: u32, vote: Vote) -> Op {
-        self.op(Action::Vote {
-            track: track(id),
-            round,
-            vote,
-        })
-    }
-
-    fn up(&self, id: &str) -> Op {
-        self.vote(id, 0, Vote::Up)
-    }
-
-    fn claim(&self, term: u64) -> Op {
-        self.op(Action::ClaimPlayer { term })
-    }
-
-    fn started(&self, id: &str, term: u64) -> Op {
-        self.op(Action::TrackStarted {
-            track: track(id),
-            term,
-            duration_ms: 180_000,
-        })
-    }
-
-    fn skip(&self, play: &Op) -> Op {
-        self.op(Action::Skip { play: play.id })
-    }
-
-    fn take_back(&self, add: &Op) -> Op {
-        self.op(Action::RemoveTrack { add: add.id })
-    }
-
-    fn spend(&self, amount: u32) -> Op {
-        self.op(Action::Spend { amount })
-    }
-
-    fn settle(&self, spend: &Op, term: u64, accepted: bool) -> Op {
-        self.op(Action::SpendSettled {
-            spend: spend.id,
-            term,
-            accepted,
-        })
-    }
-}
-
-fn track(id: &str) -> TrackId {
-    TrackId(id.to_owned())
-}
+use crate::testing::{track, Member};
 
 fn order(party: &Party) -> Vec<&str> {
     party
@@ -228,13 +135,8 @@ fn the_highest_term_names_the_player() {
 
     let party = Party::fold(&Roster::new(ann.key), &ops);
 
-    assert_eq!(
-        party.player,
-        Some(Player {
-            member: bo.key,
-            term: 2
-        })
-    );
+    let player = party.player.expect("someone claimed");
+    assert_eq!((player.member, player.term), (bo.key, 2));
 }
 
 #[test]
