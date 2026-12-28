@@ -11,6 +11,32 @@ The designs are on the page "New design" of `fissa.pen`. The code is in `apps/na
 3. **One loud thing per screen.** One primary button, at the bottom. The others are outline, quiet or text.
 4. **Light means "look here".** A light card, sheet or bar (the theme's lightest colour) is for a moment that needs an answer: arrivals, leaving, "added".
 5. **Say who.** A song shows who added it. A count shows whose votes.
+6. **The platform's own parts first.** A control or a piece of navigation that iOS and Android already have is theirs, not ours. See "Native first".
+
+## Native first
+
+`fissa.pen` sets the layout, the words and the colours. What a control looks like and how it moves belongs to the platform: SwiftUI on iOS, Material on Android, through Expo UI (`@expo/ui`) and the native navigators of `expo-router`. A drawn copy of a platform control is not accepted in review.
+
+| Part | What it is on the device | Where |
+|---|---|---|
+| The party's tabs | `NativeTabs`: the system tab bar, with the people count as its badge | `app/(party)/_layout.tsx` |
+| Header, back, close | The native stack header, without a title. iOS modals get a `Stack.Toolbar` Close button; Android has its back arrow | `app/_layout.tsx`, `CloseButton` |
+| `Button` | SwiftUI `Button` (prominent, bordered, borderless), Compose `Button`, `OutlinedButton`, `FilledTonalButton`, `TextButton` | `Button.ios.tsx`, `Button.android.tsx` |
+| `Toggle` | The system switch | `Toggle.tsx` |
+| `Stepper` | A number in the system menu (`MenuView`) | `Stepper.tsx` |
+| `Segmented` | The system segmented control; Material segmented buttons on Android | `Segmented.tsx`, `Segmented.android.tsx` |
+| `Sheet` | The system bottom sheet. Its content is React Native inside an `RNHostView`: without that host it is drawn but does not answer a touch | `Sheet.tsx` |
+
+Rules for a native part:
+
+- A platform part goes inside `Native` (the Expo UI `Host`), which passes the party's colour as the seed.
+- Text on the accent is `onAccent`, also where the platform would write white: the accents are too bright for white.
+- If the platform has no colour option that can be read, the part keeps the system's colours (the iOS segmented control).
+- `Button.tsx` is the drawn fallback for the web. Do not use it as the model for new work.
+
+Ours, and drawn by us, is what only Fissa has: what plays now, queue rows and votes, the duel, covers, faces, pills, banners and cards.
+
+Not native yet: the search field on Add, the rows of Room rules (a plain card, not a system list), confirmations that are still sheets, the wrap-up screen, and the icons (Feather, not SF Symbols and Material Symbols; an Android button shows no icon).
 
 ## Colour
 
@@ -83,7 +109,7 @@ Feather, from `@expo/vector-icons`, through `Icon` (`<Icon name="arrow-up" size=
 
 | Component | What it is |
 |---|---|
-| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer` |
+| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer`; `tabbed` in a party tab, `headed` under a native header |
 | `Text`, `Title` | Type variants and tones |
 | `Button` | `primary`, `outline`, `quiet`, `ghost`; `large` (57 high, full width) or `small` (31 high pill, such as "Add" and "Vote"); `busy`, `disabled`; `tone="problem"` |
 | `IconButton` | Round: `plain`, `filled`, `outline`, `soft` |
@@ -92,11 +118,10 @@ Feather, from `@expo/vector-icons`, through `Icon` (`<Icon name="arrow-up" size=
 | `Card` | `plain`, `outline`, `dashed`, `tint`, `light`, `gradient` |
 | `Pill`, `Badge` | A status word; a count |
 | `Banner` | `light` (arrivals), `strip` (one line), `problem` (with an action), `pending` (reconnecting) |
-| `Sheet` | From the bottom, `light` or `dark` |
+| `Sheet` | The system sheet, `light` or `dark` |
 | `Row` | Icon, label, hint, and a value, control or chevron at the right |
-| `Stepper`, `Toggle` | Controls for the right of a `Row` |
-| `SearchField`, `Segmented` | The search field and the chips under it |
-| `TabBar` | Queue, Add, People, Settings |
+| `Stepper`, `Toggle` | A number menu and a switch for the right of a `Row` |
+| `SearchField`, `Segmented` | The search field and the segmented control under it |
 | `ProgressBar`, `Skeleton` | Progress, also in segments; a loading placeholder |
 | `EmptyState` | Icon, title, body, one or two actions; `boxed` for a dashed card |
 | `NowPlaying` | The card with what plays; a dashed card when nothing does |

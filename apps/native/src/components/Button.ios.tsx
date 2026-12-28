@@ -1,5 +1,15 @@
 import { Button as SwiftButton, HStack, Image, ProgressView, Text } from "@expo/ui/swift-ui";
-import { buttonBorderShape, buttonStyle, controlSize, disabled as off, font, frame } from "@expo/ui/swift-ui/modifiers";
+import {
+  buttonBorderShape,
+  buttonStyle,
+  controlSize,
+  disabled as off,
+  font,
+  foregroundStyle,
+  frame,
+} from "@expo/ui/swift-ui/modifiers";
+
+import { useColors } from "@/lib/theme";
 
 import type { ButtonProps } from "./Button.types";
 import { symbol } from "./Icon";
@@ -24,8 +34,12 @@ export function Button({
   disabled = false,
   label,
 }: ButtonProps) {
+  const color = useColors();
   const large = size === "large";
   const image = icon === undefined ? undefined : symbol(icon);
+  // SwiftUI writes white on a filled button. On the party's bright accent that
+  // cannot be read, so a filled button that can be pressed gets the dark ink.
+  const ink = kind === "primary" && !disabled && !busy ? [foregroundStyle(color.onAccent)] : [];
   return (
     <Native label={label} tone={tone} wide={large}>
       <SwiftButton
@@ -39,8 +53,12 @@ export function Button({
         role={tone === "problem" && kind !== "primary" ? "destructive" : "default"}
       >
         <HStack modifiers={large ? [frame({ maxWidth: Number.POSITIVE_INFINITY, minHeight: 32 })] : []} spacing={8}>
-          {busy ? <ProgressView /> : image !== undefined && <Image systemName={image} />}
-          <Text modifiers={[font({ weight: "semibold", size: large ? 17 : 13 })]}>{title}</Text>
+          {busy ? (
+            <ProgressView modifiers={[controlSize("small")]} />
+          ) : (
+            image !== undefined && <Image modifiers={ink} size={large ? 17 : 13} systemName={image} />
+          )}
+          <Text modifiers={[font({ weight: "semibold", size: large ? 17 : 13 }), ...ink]}>{title}</Text>
         </HStack>
       </SwiftButton>
     </Native>

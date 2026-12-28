@@ -1,7 +1,5 @@
 import { SegmentedControl } from "@expo/ui/community/segmented-control";
 
-import { useColors } from "@/lib/theme";
-
 interface Props<Key extends string> {
   options: readonly { key: Key; label: string }[];
   value: Key;
@@ -10,9 +8,11 @@ interface Props<Key extends string> {
   label?: string;
 }
 
-/** The platform's segmented control: "For this room / Your playlists". */
+/**
+ * The platform's segmented control: "For this room / Your playlists". It keeps
+ * the system's own colours: on the accent, the white label could not be read.
+ */
 export function Segmented<Key extends string>({ options, value, onChange, label }: Props<Key>) {
-  const color = useColors();
   return (
     <SegmentedControl
       accessibilityLabel={label}
@@ -27,7 +27,6 @@ export function Segmented<Key extends string>({ options, value, onChange, label 
         0,
         options.findIndex((option) => option.key === value),
       )}
-      tintColor={color.accent}
       values={options.map((option) => option.label)}
     />
   );

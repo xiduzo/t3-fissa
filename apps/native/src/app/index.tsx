@@ -27,9 +27,25 @@ import { font, space } from "@/lib/theme";
  * tapped: `EXPO_PUBLIC_OPEN=/gallery bunx expo start`.
  */
 const open = __DEV__ ? process.env.EXPO_PUBLIC_OPEN : undefined;
+/**
+ * A name to go by on such a launch, so that a simulator joins a fissa without
+ * a keyboard: `EXPO_PUBLIC_AS=Sim EXPO_PUBLIC_OPEN=/join?invite=…`.
+ */
+const as = __DEV__ ? (process.env.EXPO_PUBLIC_AS ?? "") : "";
 let opened = false;
 
 export default function Start() {
+  const [named, setNamed] = useState(as === "");
+  useEffect(() => {
+    if (named) return;
+    void startNode()
+      .then(() => (fissa.view().profile === null ? fissa.setProfile(as) : null))
+      .catch(() => null)
+      .then(() => setNamed(true));
+  }, [named]);
+  if (!named) {
+    return null;
+  }
   if (open !== undefined && open !== "" && !opened) {
     opened = true;
     return <Redirect href={open as Href} />;

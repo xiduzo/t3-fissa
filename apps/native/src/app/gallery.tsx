@@ -1,6 +1,7 @@
 // Every primitive in its states, for checking the design system by eye.
 // Open it with the link com.fissa://gallery. Not part of any flow.
 
+import { useLocalSearchParams } from "expo-router";
 import type { Playing, Waiting } from "fissa-node";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
@@ -80,7 +81,16 @@ const variants: TypeVariant[] = [
   "overline",
 ];
 
+/**
+ * One part of the gallery. `/gallery?only=buttons,sheets` shows just the parts
+ * whose name starts with one of those words: a simulator cannot be scrolled
+ * from the command line.
+ */
 function Section({ name, children }: { name: string; children: ReactNode }) {
+  const { only } = useLocalSearchParams<{ only?: string }>();
+  if (only !== undefined && !only.split(",").some((word) => name.toLowerCase().startsWith(word.toLowerCase()))) {
+    return null;
+  }
   return (
     <View style={{ gap: 12 }}>
       <Text variant="overline" tone="faint">

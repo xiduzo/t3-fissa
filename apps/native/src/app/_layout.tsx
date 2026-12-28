@@ -8,11 +8,16 @@ import {
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
+import { Appearance, Platform } from "react-native";
 
 import { iconFont } from "@/components/Icon";
 import { startNode } from "@/lib/party";
 import { restore } from "@/lib/spotify";
 import { useColors } from "@/lib/theme";
+
+// Fissa is dark in every theme. The platform's own parts follow: the header's
+// buttons, menus, alerts, the keyboard.
+Appearance.setColorScheme("dark");
 
 export default function Layout() {
   const color = useColors();
@@ -41,7 +46,8 @@ export default function Layout() {
     title: "",
     headerStyle: { backgroundColor: color.background },
     headerShadowVisible: false,
-    headerTintColor: color.text,
+    // iOS keeps its own tint: a coloured one fills the glass of a header button.
+    headerTintColor: Platform.OS === "ios" ? undefined : color.text,
     headerBackButtonDisplayMode: "minimal",
   } as const;
 
