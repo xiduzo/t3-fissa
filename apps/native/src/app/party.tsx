@@ -30,7 +30,11 @@ export default function Party() {
 
   const playing = (
     <View style={[styles.playing, wide && styles.playingWide]}>
-      <NowPlaying playing={party.nowPlaying} cover={wide ? 300 : 200} />
+      <NowPlaying
+        playing={party.nowPlaying}
+        waiting={party.queue.length}
+        cover={wide ? 300 : 200}
+      />
       {party.isHost && party.nowPlaying !== null && (
         <Button title="Skip" kind="quiet" onPress={() => attempt(fissa.skip)} />
       )}

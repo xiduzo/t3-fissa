@@ -19,15 +19,18 @@ export default function InviteScreen() {
         <Button title="Done" kind="quiet" onPress={() => router.back()} />
       </View>
       <Text style={styles.lead}>
-        Guests paste this code on the first screen. Their phone has to be on the same Wi-Fi as
-        yours.
+        Guests open your link, or paste this code on the first screen. Their phone has to be on
+        the same Wi-Fi as yours.
       </Text>
       {invite !== null && (
         <>
           <Text selectable style={styles.code}>
             {invite}
           </Text>
-          <Button title="Share the code" onPress={() => void Share.share({ message: invite })} />
+          <Button
+            title="Share a link"
+            onPress={() => void Share.share({ message: `com.fissa://join?invite=${invite}` })}
+          />
         </>
       )}
     </SafeAreaView>

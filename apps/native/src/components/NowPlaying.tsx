@@ -11,8 +11,15 @@ function clock(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+interface Props {
+  playing: Playing | null;
+  /** How many tracks wait in the queue. */
+  waiting: number;
+  cover: number;
+}
+
 /** What plays now, with how far along it is. */
-export function NowPlaying({ playing, cover }: { playing: Playing | null; cover: number }) {
+export function NowPlaying({ playing, waiting, cover }: Props) {
   const styles = useStyles(themed);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -25,7 +32,11 @@ export function NowPlaying({ playing, cover }: { playing: Playing | null; cover:
       <View style={styles.card}>
         <Cover uri={null} size={cover} />
         <Text style={styles.name}>Quiet in here 🦗</Text>
-        <Text style={styles.artists}>Add a track to get the party going.</Text>
+        <Text style={styles.artists}>
+          {waiting === 0
+            ? "Add a track to get the party going."
+            : "The queue is ready. It starts when a device plays it."}
+        </Text>
       </View>
     );
   }

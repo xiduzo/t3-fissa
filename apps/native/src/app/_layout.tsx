@@ -25,6 +25,7 @@ export default function Layout() {
         }}
       >
         <Stack.Screen name="index" />
+        <Stack.Screen name="join" />
         <Stack.Screen name="party" options={{ gestureEnabled: false }} />
         <Stack.Screen name="search" options={{ presentation: "modal" }} />
         <Stack.Screen name="invite" options={{ presentation: "modal" }} />

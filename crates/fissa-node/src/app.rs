@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fissa_core::{Action, Party, Roster, TrackId, TrackInfo, Vote};
-use p2panda_core::{SigningKey, Topic, VerifyingKey};
+use p2panda_core::{Hash, SigningKey, Topic, VerifyingKey};
 use p2panda_net::iroh_endpoint::IrohConfig;
 use serde::Serialize;
 use thiserror::Error;
@@ -89,6 +89,11 @@ impl FromStr for Invite {
     }
 }
 
+/// Devices only talk to devices with the same network id. This names the
+/// network every released app is on. Changing it cuts new apps off from old
+/// ones, and changes the Bonjour service name in the app's Info.plist.
+const NETWORK: &[u8] = b"fissa/1";
+
 pub struct Settings {
     /// The device's identity, kept by the app in secure storage. `None` on
     /// first launch: a new one is made, and [`App::secret`] returns it.
@@ -96,6 +101,20 @@ pub struct Settings {
     pub network_id: [u8; 32],
     pub bind: IrohConfig,
     pub mdns: bool,
+}
+
+impl Settings {
+    /// What the app runs with: the Fissa network, found over the local
+    /// network.
+    #[must_use]
+    pub fn for_the_app(secret: Option<[u8; 32]>) -> Self {
+        Self {
+            secret,
+            network_id: *Hash::digest(NETWORK).as_bytes(),
+            bind: IrohConfig::default(),
+            mdns: true,
+        }
+    }
 }
 
 /// A track with how to show it.

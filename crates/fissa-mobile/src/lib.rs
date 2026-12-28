@@ -19,8 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fissa_core::{TrackId, Vote};
 use fissa_node::app::{App, AppError, Invite, Settings};
 use fissa_node::spotify::Track;
-use p2panda_core::{Hash, VerifyingKey};
-use p2panda_net::iroh_endpoint::IrohConfig;
+use p2panda_core::VerifyingKey;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -31,9 +30,6 @@ pub mod android;
 /// Goes up when an operation or a field is renamed, removed or changes
 /// meaning. New operations and new optional fields leave it alone.
 pub const ABI_VERSION: u32 = 1;
-
-/// Devices only talk to devices with the same network id.
-const NETWORK: &[u8] = b"fissa/1";
 
 /// The one node of this process.
 static APP: Mutex<Option<Arc<App>>> = Mutex::new(None);
@@ -201,12 +197,9 @@ fn start(request: &Start) -> Result<Value, Fault> {
         Arc::clone(app)
     } else {
         let secret = request.secret.as_deref().map(unhex).transpose()?;
-        let app = Arc::new(App::start(Settings {
-            secret,
-            network_id: *Hash::digest(NETWORK).as_bytes(),
-            bind: IrohConfig::default(),
-            mdns: request.mdns.unwrap_or(true),
-        })?);
+        let mut settings = Settings::for_the_app(secret);
+        settings.mdns = request.mdns.unwrap_or(true);
+        let app = Arc::new(App::start(settings)?);
         *running = Some(Arc::clone(&app));
         app
     };

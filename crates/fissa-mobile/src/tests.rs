@@ -122,8 +122,8 @@ fn the_c_functions_carry_a_call_and_its_answer() {
 /// new network id needs a new name in app.json.
 #[test]
 fn app_json_names_the_bonjour_service_of_this_network() {
-    let network_id = Hash::digest(NETWORK);
-    let digest = Hash::digest(network_id.as_bytes()).to_hex();
+    let network_id = Settings::for_the_app(None).network_id;
+    let digest = p2panda_core::Hash::digest(network_id).to_hex();
     let service = format!("_p2pandav1{}._udp", &digest[..32]);
 
     let app_json = include_str!("../../../apps/native/app.json");

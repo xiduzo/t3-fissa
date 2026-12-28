@@ -6,28 +6,35 @@ This branch (`rebuild`) is a ground-up rewrite with no server of ours. The phone
 
 ## Status
 
-Early. What exists:
+Early, but it runs. What exists:
 
 - `crates/fissa-core`: the party model (queue, rounds, player lease, plays, roles, points), the player's decisions and the signed wire format, with tests. Builds for WebAssembly.
-- `crates/fissa-node`: two devices keep one party in sync with no relay (tested on one machine), and a Spotify Web API client (tested against a stand-in server).
-- `apps/native`: an empty Expo app carrying Fissa's name, icon and store identifiers.
+- `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, and the `App` the screens talk to.
+- `crates/fissa-mobile`: the door from the app into the node, for iOS and Android.
+- `apps/native`: the Expo app. It hosts or joins a party by invite, shows what plays and the queue, votes, searches Spotify and adds tracks.
 
-Not there yet: the app does not use the node, nothing has run on a phone, there is no Bluetooth link, and nothing has played a track on a real Spotify account.
+What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live.
+
+Not there yet: nothing has run on a real phone or on Android (the Android library compiles; the app has not been built), nobody has signed in to Spotify from the app or played a track on a real account, a party does not survive an app restart, and there is no Bluetooth link.
 
 ## Layout
 
 ```
 crates/
   fissa-core/    the party model: operations in, one state out, no I/O
-  fissa-node/    what runs on a device: sync, storage, Spotify
+  fissa-node/    what runs on a device: sync, Spotify, the player, the App
+  fissa-mobile/  the door for the app: a C ABI for iOS, JNI for Android
 apps/
   native/        the Expo app (phone, tablet, Mac)
-docs/            decision records (ADR-0002 is the rebuild) and steering notes (still version 4)
+    modules/fissa-node/   the Expo module that links fissa-mobile
+docs/
+  adr/           decision records (0002 is the rebuild, 0003 the bridge)
+  steering/      TECH.md is current; the others still describe version 4
 scripts/
   gates.sh       every check a change has to pass
 ```
 
-Still to come: the player loop and the Bluetooth link in `fissa-node`, `crates/fissa-mobile` (the bridge to the app) and `apps/site` (the website, on GitHub Pages).
+Still to come: storage that survives a restart, the Bluetooth link, roles and hand-over, and `apps/site` (the website, on GitHub Pages).
 
 ## Working on it
 
@@ -45,6 +52,30 @@ The Rust crates are standalone, each with its own lockfile. There is no cargo wo
 cd crates/fissa-core && cargo test
 cd crates/fissa-node && cargo test
 ```
+
+### On a simulator or a phone
+
+The native build compiles the Rust library itself, so it needs the phone targets:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim   # iOS
+rustup target add aarch64-linux-android                      # Android, plus an NDK
+cd apps/native
+bunx expo prebuild     # generates ios/ and android/, which are not checked in
+bun run ios            # or: bun run android
+```
+
+### A second device with no phone
+
+A party from the command line, on the same network as the app:
+
+```sh
+cd crates/fissa-node
+cargo run --example party -- host          # prints an invite
+cargo run --example party -- join fissa1-…
+```
+
+Then type `add <id> <name>`, `up <id>`, `down <id>`, `skip` or `quit`. Open the invite in the app with `com.fissa://join?invite=fissa1-…`, or paste the code on its first screen.
 
 ## License
 
