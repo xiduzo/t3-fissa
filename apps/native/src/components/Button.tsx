@@ -21,6 +21,8 @@ interface Props {
   icon?: IconName;
   busy?: boolean;
   disabled?: boolean;
+  /** What it does, for a screen reader, when the title alone does not say: "Add Levitating". */
+  label?: string;
 }
 
 function paint(color: Colors, kind: NonNullable<Props["kind"]>, tone: "accent" | "problem", onLight: boolean) {
@@ -48,6 +50,7 @@ export function Button({
   icon,
   busy = false,
   disabled = false,
+  label,
 }: Props) {
   const color = useColors();
   const onLight = useOnLight();
@@ -55,6 +58,7 @@ export function Button({
   const large = size === "large";
   return (
     <Pressable
+      accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ busy, disabled: disabled || busy }}
       disabled={disabled || busy}
