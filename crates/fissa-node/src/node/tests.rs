@@ -15,7 +15,7 @@ fn free_port() -> u16 {
 
 /// A device on this machine, and where to reach it. mDNS is off: the test
 /// hands the address over, as an invite would.
-async fn device() -> (Node, SocketAddr) {
+pub(crate) async fn device() -> (Node, SocketAddr) {
     let port = free_port();
     let config = Config {
         network_id: [7; 32],
@@ -34,7 +34,11 @@ async fn device() -> (Node, SocketAddr) {
 }
 
 /// Waits until the party looks as asked, or gives up after half a minute.
-async fn eventually(fissa: &Fissa, what: &str, looks_right: impl Fn(&Party) -> bool) -> Party {
+pub(crate) async fn eventually(
+    fissa: &Fissa,
+    what: &str,
+    looks_right: impl Fn(&Party) -> bool,
+) -> Party {
     let mut changes = fissa.changes();
     let waited = tokio::time::timeout(Duration::from_secs(30), async {
         loop {

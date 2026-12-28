@@ -281,6 +281,12 @@ impl Fissa {
         Ok(op)
     }
 
+    /// The member this device is in the party.
+    #[must_use]
+    pub fn me(&self) -> VerifyingKey {
+        self.key.verifying_key()
+    }
+
     /// The party as this device sees it now.
     #[must_use]
     pub fn party(&self) -> Party {
@@ -303,7 +309,7 @@ impl Drop for Fissa {
 }
 
 /// The device's clock, in microseconds.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -311,4 +317,4 @@ fn now() -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

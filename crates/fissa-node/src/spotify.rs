@@ -114,7 +114,14 @@ impl Spotify {
     /// See [`Error`].
     pub async fn track(&self, id: &TrackId) -> Result<Track, Error> {
         let request = self.request(Method::GET, &format!("/tracks/{}", id.0));
-        let track: wire::Track = answered(request.send().await?).await?.json().await?;
+        // On this endpoint a 404 is an unknown track, not a missing device.
+        let response = answered(request.send().await?)
+            .await
+            .map_err(|error| match error {
+                Error::NoDevice => Error::Unexpected(StatusCode::NOT_FOUND),
+                other => other,
+            })?;
+        let track: wire::Track = response.json().await?;
         Ok(track.into())
     }
 
