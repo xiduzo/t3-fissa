@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef } from "react";
-import { Animated, Modal, Pressable, StyleSheet, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Modal, Pressable, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { radius, space, useColors, WIDE } from "@/lib/theme";
@@ -55,10 +55,11 @@ export function Sheet({ visible, onClose, title, body, children, tone = "light" 
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent transparent visible={visible}>
-      <View style={[styles.fill, { backgroundColor: color.scrim }]}>
+      {/* A sheet with a text field stays above the keyboard. */}
+      <KeyboardAvoidingView behavior="padding" style={[styles.fill, { backgroundColor: color.scrim }]}>
         <Pressable accessibilityLabel="Close" accessibilityRole="button" onPress={onClose} style={styles.fill} />
         {light ? <OnLight>{panel}</OnLight> : panel}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
