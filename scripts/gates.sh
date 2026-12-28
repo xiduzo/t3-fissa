@@ -11,6 +11,12 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo check --locked --target wasm32-unknown-unknown
 
+echo "== fissa-node"
+cd "$root/crates/fissa-node"
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+
 echo "== native"
 cd "$root"
 bun install --frozen-lockfile

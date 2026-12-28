@@ -1,0 +1,3 @@
+//! What runs on a member's device: sync, storage, Spotify and the player.
+
+pub mod spotify;

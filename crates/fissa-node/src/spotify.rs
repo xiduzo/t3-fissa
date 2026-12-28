@@ -1,0 +1,331 @@
+//! Spotify's Web API, as far as a party needs it.
+//!
+//! The app signs the member in (authorization code with PKCE, no client
+//! secret) and hands the tokens to the node. The node talks to Spotify
+//! directly: there is no server of ours in between.
+//!
+//! Request shapes follow the Web API reference as read on 28 December 2026.
+
+use std::time::Duration;
+
+use fissa_core::TrackId;
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use serde::Deserialize;
+use thiserror::Error;
+
+const API: &str = "https://api.spotify.com/v1";
+const ACCOUNTS: &str = "https://accounts.spotify.com";
+
+/// Spotify returns at most this many search results per request.
+pub const SEARCH_LIMIT: u8 = 10;
+
+#[derive(Debug, Error)]
+pub enum Error {
+    /// The access token has expired or was revoked. Refresh it and try again.
+    #[error("the Spotify sign-in has expired")]
+    SignedOut,
+    /// Spotify refused. For the player endpoints this is an account without
+    /// Premium.
+    #[error("Spotify refused the request: {0}")]
+    Refused(String),
+    /// No device is playing or was named, so there is nowhere to play.
+    #[error("no Spotify device is active")]
+    NoDevice,
+    #[error("Spotify asks to wait {0:?} before the next request")]
+    SlowDown(Duration),
+    #[error("Spotify answered {0}")]
+    Unexpected(StatusCode),
+    #[error("could not reach Spotify: {0}")]
+    Unreachable(#[from] reqwest::Error),
+}
+
+/// A track as shown in search results and in the queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub id: TrackId,
+    pub name: String,
+    pub artists: Vec<String>,
+    pub duration_ms: u32,
+    /// Cover art, largest first.
+    pub images: Vec<String>,
+}
+
+/// A speaker Spotify can play on: a phone, a laptop, a Connect speaker.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Device {
+    /// Absent for some restricted devices, which cannot be targeted.
+    pub id: Option<String>,
+    pub name: String,
+    pub is_active: bool,
+}
+
+/// What the account is playing right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playback {
+    pub is_playing: bool,
+    pub progress_ms: u32,
+    pub track: Option<TrackId>,
+    pub device: Device,
+}
+
+/// What a sign-in or a refresh gives.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Tokens {
+    pub access_token: String,
+    /// Spotify sends a new one on some refreshes. When absent, keep the old.
+    pub refresh_token: Option<String>,
+    /// Seconds until the access token expires.
+    pub expires_in: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Spotify {
+    http: reqwest::Client,
+    api: String,
+    token: String,
+}
+
+impl Spotify {
+    #[must_use]
+    pub fn new(access_token: impl Into<String>) -> Self {
+        Self::at(API, access_token)
+    }
+
+    /// A client for another address. Tests point this at a local server.
+    #[must_use]
+    pub fn at(api: impl Into<String>, access_token: impl Into<String>) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            api: api.into(),
+            token: access_token.into(),
+        }
+    }
+
+    fn request(&self, method: Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(method, format!("{}{path}", self.api))
+            .bearer_auth(&self.token)
+    }
+
+    /// Looks one track up. The player needs its length before it starts it.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn track(&self, id: &TrackId) -> Result<Track, Error> {
+        let request = self.request(Method::GET, &format!("/tracks/{}", id.0));
+        let track: wire::Track = answered(request.send().await?).await?.json().await?;
+        Ok(track.into())
+    }
+
+    /// Searches for tracks. A member without a Spotify account searches
+    /// through a member who has one.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn search(&self, query: &str) -> Result<Vec<Track>, Error> {
+        let request = self.request(Method::GET, "/search").query(&[
+            ("q", query),
+            ("type", "track"),
+            ("limit", &SEARCH_LIMIT.to_string()),
+        ]);
+        let found: wire::Search = answered(request.send().await?).await?.json().await?;
+        Ok(found.tracks.items.into_iter().map(Into::into).collect())
+    }
+
+    /// Starts a track now, on `device` or on the active one.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`]. [`Error::NoDevice`] when nothing is active and no
+    /// device was named.
+    pub async fn play(&self, id: &TrackId, device: Option<&str>) -> Result<(), Error> {
+        let mut request = self
+            .request(Method::PUT, "/me/player/play")
+            .json(&serde_json::json!({ "uris": [uri(id)] }));
+        if let Some(device) = device {
+            request = request.query(&[("device_id", device)]);
+        }
+        answered(request.send().await?).await.map(drop)
+    }
+
+    /// Lines a track up to play after the current one. The player does this
+    /// shortly before a track ends, so the music carries on if the device
+    /// then loses its connection.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn queue(&self, id: &TrackId) -> Result<(), Error> {
+        let request = self
+            .request(Method::POST, "/me/player/queue")
+            .query(&[("uri", uri(id))]);
+        answered(request.send().await?).await.map(drop)
+    }
+
+    /// What the account is playing, or `None` when nothing is.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn playback(&self) -> Result<Option<Playback>, Error> {
+        let response = answered(self.request(Method::GET, "/me/player").send().await?).await?;
+        if response.status() == StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        let playback: wire::Playback = response.json().await?;
+        Ok(Some(Playback {
+            is_playing: playback.is_playing,
+            progress_ms: playback.progress_ms.unwrap_or_default(),
+            track: playback.item.and_then(|item| item.id).map(TrackId),
+            device: playback.device,
+        }))
+    }
+
+    /// The speakers this account can play on.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`].
+    pub async fn devices(&self) -> Result<Vec<Device>, Error> {
+        let request = self.request(Method::GET, "/me/player/devices");
+        let devices: wire::Devices = answered(request.send().await?).await?.json().await?;
+        Ok(devices.devices)
+    }
+}
+
+/// Trades a refresh token for a new access token. No client secret: the app
+/// signed in with PKCE.
+///
+/// # Errors
+///
+/// [`Error::SignedOut`] when the refresh token is no longer good and the
+/// member has to sign in again.
+pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, Error> {
+    refresh_at(ACCOUNTS, client_id, refresh_token).await
+}
+
+async fn refresh_at(accounts: &str, client_id: &str, refresh_token: &str) -> Result<Tokens, Error> {
+    let response = reqwest::Client::new()
+        .post(format!("{accounts}/api/token"))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+        ])
+        .send()
+        .await?;
+    // Spotify answers a bad refresh token with 400 `invalid_grant`.
+    if response.status() == StatusCode::BAD_REQUEST {
+        return Err(Error::SignedOut);
+    }
+    Ok(answered(response).await?.json().await?)
+}
+
+fn uri(id: &TrackId) -> String {
+    format!("spotify:track:{}", id.0)
+}
+
+/// Turns Spotify's error answers into [`Error`]s.
+async fn answered(response: Response) -> Result<Response, Error> {
+    let status = response.status();
+    match status {
+        _ if status.is_success() => Ok(response),
+        StatusCode::UNAUTHORIZED => Err(Error::SignedOut),
+        StatusCode::FORBIDDEN => Err(Error::Refused(response.text().await.unwrap_or_default())),
+        StatusCode::NOT_FOUND => Err(Error::NoDevice),
+        StatusCode::TOO_MANY_REQUESTS => {
+            let seconds = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1);
+            Err(Error::SlowDown(Duration::from_secs(seconds)))
+        }
+        _ => Err(Error::Unexpected(status)),
+    }
+}
+
+/// Spotify's JSON, as far as it is read.
+mod wire {
+    use fissa_core::TrackId;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    pub(super) struct Track {
+        id: String,
+        name: String,
+        artists: Vec<Named>,
+        duration_ms: u32,
+        album: Option<Album>,
+    }
+
+    #[derive(Deserialize)]
+    struct Named {
+        name: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Album {
+        #[serde(default)]
+        images: Vec<Image>,
+    }
+
+    #[derive(Deserialize)]
+    struct Image {
+        url: String,
+    }
+
+    impl From<Track> for super::Track {
+        fn from(track: Track) -> Self {
+            Self {
+                id: TrackId(track.id),
+                name: track.name,
+                artists: track
+                    .artists
+                    .into_iter()
+                    .map(|artist| artist.name)
+                    .collect(),
+                duration_ms: track.duration_ms,
+                images: track
+                    .album
+                    .map(|album| album.images.into_iter().map(|image| image.url).collect())
+                    .unwrap_or_default(),
+            }
+        }
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Search {
+        pub(super) tracks: Page,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Page {
+        pub(super) items: Vec<Track>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Playback {
+        pub(super) is_playing: bool,
+        pub(super) progress_ms: Option<u32>,
+        pub(super) item: Option<Item>,
+        pub(super) device: super::Device,
+    }
+
+    /// A track or a podcast episode. A local file has no id.
+    #[derive(Deserialize)]
+    pub(super) struct Item {
+        pub(super) id: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct Devices {
+        pub(super) devices: Vec<super::Device>,
+    }
+}
+
+#[cfg(test)]
+mod tests;

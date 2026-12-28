@@ -13,6 +13,13 @@ updates:
       # p2panda is pinned on purpose: peers on different versions do not sync.
       - dependency-name: "p2panda-*"
 
+  - package-ecosystem: "cargo"
+    directory: "/crates/fissa-node"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "p2panda-*"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

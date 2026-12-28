@@ -1,0 +1,250 @@
+use serde_json::json;
+use wiremock::matchers::{bearer_token, body_json, body_string, header, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+
+const SONG: &str = "4uLU6hMCjMI75M1A2tKUQC";
+
+fn song() -> TrackId {
+    TrackId(SONG.to_owned())
+}
+
+/// A stand-in for Spotify and a client that talks to it.
+async fn spotify() -> (MockServer, Spotify) {
+    let server = MockServer::start().await;
+    let client = Spotify::at(server.uri(), "token");
+    (server, client)
+}
+
+fn track_json() -> serde_json::Value {
+    json!({
+        "id": SONG,
+        "name": "Never Gonna Give You Up",
+        "artists": [{ "name": "Rick Astley" }],
+        "duration_ms": 213_573,
+        "album": { "images": [{ "url": "https://i.scdn.co/image/large" }] },
+        "popularity": 80
+    })
+}
+
+#[tokio::test]
+async fn play_names_the_track_and_the_device() {
+    let (server, client) = spotify().await;
+    Mock::given(method("PUT"))
+        .and(path("/me/player/play"))
+        .and(query_param("device_id", "kitchen"))
+        .and(bearer_token("token"))
+        .and(body_json(
+            json!({ "uris": [format!("spotify:track:{SONG}")] }),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client
+        .play(&song(), Some("kitchen"))
+        .await
+        .expect("Spotify accepted");
+}
+
+#[tokio::test]
+async fn queue_names_the_track() {
+    let (server, client) = spotify().await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/queue"))
+        .and(query_param("uri", format!("spotify:track:{SONG}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client.queue(&song()).await.expect("Spotify accepted");
+}
+
+#[tokio::test]
+async fn search_asks_for_tracks_and_reads_them() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .and(query_param("q", "never gonna"))
+        .and(query_param("type", "track"))
+        .and(query_param("limit", "10"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "tracks": { "items": [track_json()], "total": 1 } })),
+        )
+        .mount(&server)
+        .await;
+
+    let found = client
+        .search("never gonna")
+        .await
+        .expect("Spotify answered");
+
+    assert_eq!(
+        found,
+        vec![Track {
+            id: song(),
+            name: "Never Gonna Give You Up".to_owned(),
+            artists: vec!["Rick Astley".to_owned()],
+            duration_ms: 213_573,
+            images: vec!["https://i.scdn.co/image/large".to_owned()],
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_track_is_looked_up_by_id() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/tracks/{SONG}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(track_json()))
+        .mount(&server)
+        .await;
+
+    let track = client.track(&song()).await.expect("Spotify answered");
+
+    assert_eq!(track.duration_ms, 213_573);
+}
+
+#[tokio::test]
+async fn playback_is_none_when_nothing_plays() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    assert_eq!(client.playback().await.expect("Spotify answered"), None);
+}
+
+#[tokio::test]
+async fn playback_says_what_plays_and_where() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "is_playing": true,
+            "progress_ms": 42_000,
+            "item": track_json(),
+            "device": { "id": "kitchen", "name": "Kitchen", "is_active": true, "type": "Speaker" }
+        })))
+        .mount(&server)
+        .await;
+
+    let playback = client.playback().await.expect("Spotify answered");
+
+    assert_eq!(
+        playback,
+        Some(Playback {
+            is_playing: true,
+            progress_ms: 42_000,
+            track: Some(song()),
+            device: Device {
+                id: Some("kitchen".to_owned()),
+                name: "Kitchen".to_owned(),
+                is_active: true,
+            },
+        })
+    );
+}
+
+#[tokio::test]
+async fn devices_are_listed() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me/player/devices"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "devices": [{ "id": null, "name": "Car", "is_active": false }]
+        })))
+        .mount(&server)
+        .await;
+
+    let devices = client.devices().await.expect("Spotify answered");
+
+    assert_eq!(devices[0].id, None, "a restricted device has no id");
+    assert_eq!(devices[0].name, "Car");
+}
+
+#[tokio::test]
+async fn each_refusal_has_its_own_error() {
+    let cases = [
+        (ResponseTemplate::new(401), "SignedOut"),
+        (
+            ResponseTemplate::new(403).set_body_string("PREMIUM_REQUIRED"),
+            "Refused(\"PREMIUM_REQUIRED\")",
+        ),
+        (ResponseTemplate::new(404), "NoDevice"),
+        (
+            ResponseTemplate::new(429).insert_header("Retry-After", "7"),
+            "SlowDown(7s)",
+        ),
+        (ResponseTemplate::new(502), "Unexpected(502)"),
+    ];
+
+    for (answer, expected) in cases {
+        let (server, client) = spotify().await;
+        Mock::given(method("PUT"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+
+        let error = client
+            .play(&song(), None)
+            .await
+            .expect_err("Spotify refused");
+
+        assert_eq!(format!("{error:?}"), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_sends_no_client_secret() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token"))
+        .and(header("content-type", "application/x-www-form-urlencoded"))
+        .and(body_string(
+            "grant_type=refresh_token&refresh_token=old&client_id=app",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "access_token": "new",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "refresh_token": "rotated"
+        })))
+        .mount(&server)
+        .await;
+
+    let tokens = refresh_at(&server.uri(), "app", "old")
+        .await
+        .expect("Spotify answered");
+
+    assert_eq!(
+        tokens,
+        Tokens {
+            access_token: "new".to_owned(),
+            refresh_token: Some("rotated".to_owned()),
+            expires_in: 3600,
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_dead_refresh_token_means_signing_in_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" })))
+        .mount(&server)
+        .await;
+
+    let error = refresh_at(&server.uri(), "app", "old")
+        .await
+        .expect_err("Spotify refused");
+
+    assert!(matches!(error, Error::SignedOut), "{error:?}");
+}
