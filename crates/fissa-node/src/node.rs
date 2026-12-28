@@ -182,6 +182,14 @@ impl Node {
                     let TopicLogSyncEvent::OperationReceived { operation, .. } = event.event else {
                         continue;
                     };
+                    // Too large to be an action: not stored, not passed on.
+                    if operation
+                        .body
+                        .as_ref()
+                        .is_some_and(|body| body.as_bytes().len() > wire::MAX_BODY)
+                    {
+                        continue;
+                    }
                     let arrived =
                         ingest_operation(&store, Some(&early), &operation, &topic, &topic, false)
                             .await;

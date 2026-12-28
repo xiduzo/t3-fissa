@@ -346,3 +346,17 @@ fn every_arrival_order_gives_the_same_party() {
         assert_eq!(Party::fold(&roster, &shuffled), expected);
     }
 }
+
+#[test]
+fn a_track_is_shown_as_its_owner_added_it() {
+    let (ann, bo) = (Member::new(), Member::new());
+    let ops = [ann.add("song"), bo.vote("ghost", 0, Vote::Up)];
+
+    let party = Party::fold(&Roster::new(ann.key), &ops);
+
+    assert_eq!(
+        party.info(&track("song")).map(|info| info.name.as_str()),
+        Some("song")
+    );
+    assert_eq!(party.info(&track("ghost")), None, "nobody added it");
+}

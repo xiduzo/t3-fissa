@@ -15,7 +15,7 @@ pub mod roster;
 mod testing;
 pub mod wire;
 
-pub use op::{Action, Op, TrackId, Vote};
+pub use op::{Action, Op, TrackId, TrackInfo, Vote};
 pub use party::{Party, Play, Player, Queued, Unsettled, SKIP_PENALTY, STARTING_BALANCE};
 pub use player::{step, Step, TAKEOVER_AFTER};
 pub use roster::{Role, Roster};

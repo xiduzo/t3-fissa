@@ -1,7 +1,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
 use std::time::Duration;
 
-use fissa_core::{TrackId, Vote};
+use fissa_core::{TrackId, TrackInfo, Vote};
 
 use super::*;
 
@@ -53,8 +53,24 @@ pub(crate) async fn eventually(
     waited.unwrap_or_else(|_| panic!("after 30 seconds, still not true: {what}"))
 }
 
+const SONG: &str = "4uLU6hMCjMI75M1A2tKUQC";
+
 fn song() -> TrackId {
-    TrackId("4uLU6hMCjMI75M1A2tKUQC".to_owned())
+    TrackId(SONG.to_owned())
+}
+
+/// Adds a track for its first round, shown by its id.
+pub(crate) fn add(id: &str) -> Action {
+    Action::AddTrack {
+        track: TrackId(id.to_owned()),
+        round: 0,
+        info: TrackInfo {
+            name: id.to_owned(),
+            artists: vec!["Someone".to_owned()],
+            image: None,
+            duration_ms: 200,
+        },
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -70,13 +86,7 @@ async fn two_devices_share_one_party() {
     let at_host = host.join(topic, roster.clone()).await.expect("host joins");
     let at_guest = guest.join(topic, roster).await.expect("guest joins");
 
-    at_host
-        .act(Action::AddTrack {
-            track: song(),
-            round: 0,
-        })
-        .await
-        .expect("the host adds a track");
+    at_host.act(add(SONG)).await.expect("the host adds a track");
 
     let seen = eventually(&at_guest, "the guest sees the host's track", |party| {
         party.queue.len() == 1
@@ -109,13 +119,7 @@ async fn a_device_that_joins_late_catches_up() {
     let roster = Roster::new(host.id());
     let at_host = host.join(topic, roster.clone()).await.expect("host joins");
     for id in ["first", "second", "third"] {
-        at_host
-            .act(Action::AddTrack {
-                track: TrackId(id.to_owned()),
-                round: 0,
-            })
-            .await
-            .expect("the host adds a track");
+        at_host.act(add(id)).await.expect("the host adds a track");
     }
 
     let (guest, _) = device().await;

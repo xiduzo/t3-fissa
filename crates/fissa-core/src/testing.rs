@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 
-use crate::op::{Action, Op, TrackId, Vote};
+use crate::op::{Action, Op, TrackId, TrackInfo, Vote};
 
 /// One clock for every test member, so a later operation has a later time.
 static CLOCK: AtomicU64 = AtomicU64::new(1);
@@ -49,6 +49,7 @@ impl Member {
         self.op(Action::AddTrack {
             track: track(id),
             round,
+            info: info(id),
         })
     }
 
@@ -99,4 +100,14 @@ impl Member {
 
 pub(crate) fn track(id: &str) -> TrackId {
     TrackId(id.to_owned())
+}
+
+/// Track info for a test track: its id as its name.
+pub(crate) fn info(id: &str) -> TrackInfo {
+    TrackInfo {
+        name: id.to_owned(),
+        artists: vec!["Someone".to_owned()],
+        image: None,
+        duration_ms: 180_000,
+    }
 }

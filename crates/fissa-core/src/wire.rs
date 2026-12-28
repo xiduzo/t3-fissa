@@ -17,6 +17,11 @@ use thiserror::Error;
 
 use crate::op::{Action, Op};
 
+/// The largest body an entry may have, in bytes. An add with its track info
+/// is a few hundred. A device drops anything larger without storing it or
+/// passing it on.
+pub const MAX_BODY: usize = 4096;
+
 /// What the body of an entry holds.
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -36,6 +41,8 @@ pub enum ReadError {
     Invalid(#[from] OperationError),
     #[error("the entry has no body")]
     NoBody,
+    #[error("the body is larger than {MAX_BODY} bytes")]
+    TooLarge,
     /// The body is not an action this version knows. A newer app may have
     /// written it: keep the entry and pass it on, and leave it out of the fold.
     #[error("the body is not an action this version knows: {0}")]
@@ -79,6 +86,9 @@ pub fn write(
 /// When the entry is not what its author signed, or holds no action this
 /// version knows.
 pub fn read(header: &[u8], body: Option<&[u8]>) -> Result<Op, ReadError> {
+    if body.is_some_and(|body| body.len() > MAX_BODY) {
+        return Err(ReadError::TooLarge);
+    }
     let header = Header::<()>::decode(header)?;
     let operation = Operation::from_parts(header, body.map(Body::from_bytes));
     validate_operation(&operation)?;
@@ -98,7 +108,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
-    use crate::op::{TrackId, Vote};
+    use crate::op::{TrackId, TrackInfo, Vote};
 
     fn vote() -> Action {
         Action::Vote {
@@ -205,6 +215,24 @@ mod tests {
         let entry = Operation::from_parts(header, Some(body));
 
         assert!(matches!(received(&entry), Err(ReadError::Body(_))));
+    }
+
+    #[test]
+    fn a_body_over_the_limit_is_refused() {
+        let action = Action::AddTrack {
+            track: TrackId("song".to_owned()),
+            round: 0,
+            info: TrackInfo {
+                name: "a".repeat(MAX_BODY),
+                artists: vec![],
+                image: None,
+                duration_ms: 1,
+            },
+        };
+
+        let refused = received(&written(&SigningKey::generate(), None, action));
+
+        assert!(matches!(refused, Err(ReadError::TooLarge)), "{refused:?}");
     }
 
     #[test]

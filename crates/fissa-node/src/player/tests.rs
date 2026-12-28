@@ -4,7 +4,7 @@ use p2panda_core::Topic;
 use reqwest::StatusCode;
 
 use super::*;
-use crate::node::tests::{device, eventually};
+use crate::node::tests::{add, device, eventually};
 use crate::node::Node;
 use fissa_core::Roster;
 
@@ -56,13 +56,7 @@ async fn party_of_one(topic: u8, tracks: &[&str]) -> (Node, Arc<Fissa>) {
         .await
         .expect("the host joins");
     for id in tracks {
-        fissa
-            .act(Action::AddTrack {
-                track: TrackId((*id).to_owned()),
-                round: 0,
-            })
-            .await
-            .expect("a track is added");
+        fissa.act(add(id)).await.expect("a track is added");
     }
     (node, Arc::new(fissa))
 }
@@ -140,13 +134,7 @@ async fn a_track_added_later_wakes_the_waiting_player() {
     })
     .await;
 
-    fissa
-        .act(Action::AddTrack {
-            track: TrackId("late".to_owned()),
-            round: 0,
-        })
-        .await
-        .expect("a track is added");
+    fissa.act(add("late")).await.expect("a track is added");
     eventually(&fissa, "the late track has played", |party| {
         party.plays.len() == 2
     })

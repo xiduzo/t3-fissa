@@ -8,6 +8,21 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct TrackId(pub String);
 
+/// How a track is shown: what the member who added it saw in their search
+/// results. It travels with the add, so a device without a Spotify sign-in
+/// can still show the queue.
+///
+/// It is a claim by the adder. The player asks Spotify for the real length
+/// before it starts a track.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackInfo {
+    pub name: String,
+    pub artists: Vec<String>,
+    /// Cover art.
+    pub image: Option<String>,
+    pub duration_ms: u32,
+}
+
 /// What a member thinks of a queued track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,7 +53,11 @@ impl Vote {
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     /// Puts a track in the queue for the given round.
-    AddTrack { track: TrackId, round: u32 },
+    AddTrack {
+        track: TrackId,
+        round: u32,
+        info: TrackInfo,
+    },
     /// Takes back one `AddTrack`, named by its id. Allowed for whoever added
     /// it and for a host.
     RemoveTrack { add: Hash },

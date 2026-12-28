@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use p2panda_core::{Hash, VerifyingKey};
 
-use crate::op::{Action, Op, TrackId, Vote};
+use crate::op::{Action, Op, TrackId, TrackInfo, Vote};
 use crate::roster::Roster;
 
 /// What every member starts with.
@@ -84,6 +84,7 @@ pub struct Party {
     /// Spends waiting for the player's answer, oldest first.
     pub unsettled: Vec<Unsettled>,
     rounds: BTreeMap<TrackId, u32>,
+    info: BTreeMap<TrackId, TrackInfo>,
     earned: BTreeMap<VerifyingKey, i64>,
 }
 
@@ -105,6 +106,13 @@ impl Party {
         self.rounds.get(track).copied().unwrap_or_default()
     }
 
+    /// How to show a track, as its owner added it. `None` for a track nobody
+    /// has added.
+    #[must_use]
+    pub fn info(&self, track: &TrackId) -> Option<&TrackInfo> {
+        self.info.get(track)
+    }
+
     /// A member's points.
     #[must_use]
     pub fn balance(&self, member: &VerifyingKey) -> i64 {
@@ -123,11 +131,23 @@ impl Party {
         let holders = holders(&ops);
         let adds = live_adds(&ops, roster);
         let votes = latest_votes(&ops);
-        let owners: BTreeMap<&TrackId, VerifyingKey> = adds
+        // A track belongs to its earliest add, which also says how it is shown.
+        let first_adds: BTreeMap<&TrackId, &Op> = adds
             .iter()
             .filter_map(|(track, adds)| {
                 let first = adds.iter().min_by_key(|(op, _)| (op.timestamp, op.id))?;
-                Some((*track, first.0.author))
+                Some((*track, first.0))
+            })
+            .collect();
+        let owners: BTreeMap<&TrackId, VerifyingKey> = first_adds
+            .iter()
+            .map(|(track, add)| (*track, add.author))
+            .collect();
+        let info = first_adds
+            .iter()
+            .filter_map(|(track, add)| match &add.action {
+                Action::AddTrack { info, .. } => Some(((*track).clone(), info.clone())),
+                _ => None,
             })
             .collect();
         let skipped: BTreeSet<Hash> = ops
@@ -206,6 +226,7 @@ impl Party {
                 .into_iter()
                 .map(|(track, round)| (track.clone(), round))
                 .collect(),
+            info,
             earned,
         }
     }
@@ -295,7 +316,7 @@ fn live_adds<'a>(
 
     let mut adds: BTreeMap<&TrackId, Vec<(&Op, u32)>> = BTreeMap::new();
     for op in ops.values().copied() {
-        if let Action::AddTrack { track, round } = &op.action {
+        if let Action::AddTrack { track, round, .. } = &op.action {
             if !taken_back.contains(&op.id) {
                 adds.entry(track).or_default().push((op, *round));
             }
