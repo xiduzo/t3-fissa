@@ -1,0 +1,30 @@
+[package]
+name = "fissa-core"
+version = "0.1.0"
+description = "Fissa's party model: operations in, one party state out. No I/O."
+license = "MIT"
+repository = "https://github.com/xiduzo/t3-fissa"
+publish = false
+edition = "2021"
+rust-version = "1.82.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+get_unwrap = "warn"
+unwrap_used = "warn"
+
+[dependencies]
+# Pinned to the exact version, as in yapyap: two peers on different p2panda
+# lines do not sync, and nothing reports it.
+p2panda-core = "=0.8.3"
+
+# The browser build. getrandom 0.2 refuses wasm32-unknown-unknown unless told
+# where randomness comes from; p2panda-core pulls it in for key generation.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

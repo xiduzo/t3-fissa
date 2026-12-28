@@ -1,0 +1,14 @@
+{
+  "name": "fissa",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.5.0",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "native": "bun --filter native start",
+    "check-types": "bun --filter '*' check-types",
+    "gates": "scripts/gates.sh"
+  }
+}

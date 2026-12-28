@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "fissa",
+    "slug": "fissa",
+    "version": "5.0.0",
+    "scheme": "com.fissa",
+    "orientation": "default",
+    "icon": "./assets/images/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#050505",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.reactjs.native.example.fissa",
+      "config": {
+        "usesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.fissa",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#050505"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#050505",
+          "image": "./assets/images/icon.png",
+          "imageWidth": 160
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "spotifyClientId": "a2a88c4618324942859ce3e1f888b938",
+      "eas": {
+        "projectId": "89f5d2ef-e72d-4e2c-a88c-3fe56e30e601"
+      }
+    }
+  }
+}

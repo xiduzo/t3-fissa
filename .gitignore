@@ -1,67 +1,21 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# google api key
-pc-api-*
-
-# AI stuff
-**/ssr/*
-
 # dependencies
 node_modules
-.pnp
-.pnp.js
 node-compile-cache
 
-# testing
-coverage
+# Rust
+target
 
-# database
-volumes
-
-# next.js
-.next/
-out/
-next-env.d.ts
-
-# expo
+# Expo
 .expo/
 dist/
-
-# production
-build
-apps/expo/ios/*
-apps/expo/*.aab
-
-# misc
-.DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
 
 # local env files
 .env
 .env*.local
-.env.local-backup
-
-# vercel
-.vercel
 
 # typescript
 *.tsbuildinfo
 
-# turbo
-.turbo
-
-
-# Vim swap files
-*.swp
-._*
-
-# database dumps (never commit data)
-*.dump
-supabase_dump_*.sql
-*_dump_*.sql
+# misc
+.DS_Store
+*.pem

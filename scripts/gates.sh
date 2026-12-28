@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Every check a change has to pass. CI runs this same file.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+echo "== fissa-core"
+cd "$root/crates/fissa-core"
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo check --locked --target wasm32-unknown-unknown
+
+echo "== native"
+cd "$root"
+bun install --frozen-lockfile
+bun run check-types
+bun --filter native doctor
+
+echo "gates passed"
