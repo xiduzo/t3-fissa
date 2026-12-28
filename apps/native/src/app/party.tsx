@@ -93,7 +93,7 @@ export default function Party() {
         queue
       )}
       <SafeAreaView edges={["bottom"]} style={styles.footer}>
-        <Button title="Add tracks" onPress={() => router.push("/search")} />
+        <Button title="Add tracks" onPress={() => router.push("/add")} />
       </SafeAreaView>
     </SafeAreaView>
   );

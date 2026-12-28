@@ -34,19 +34,30 @@ const nothing = () => undefined;
 const people = [{ name: "Noor" }, { name: "Ayo" }, { name: "Lise" }, { name: "Tim" }, { name: "Kai" }];
 
 const playing: Playing = {
-  track: { id: "padam", name: "Padam Padam", artists: ["Kylie Minogue"], image: null, durationMs: 218_000 },
+  track: {
+    id: "padam",
+    name: "Padam Padam",
+    artists: ["Kylie Minogue"],
+    image: null,
+    durationMs: 218_000,
+    explicit: false,
+  },
   startedAtMs: Date.now() - 72_000,
   durationMs: 218_000,
   skipped: false,
+  addedByName: "Ayo",
+  addedByMe: false,
 };
 
 function waiting(name: string, artist: string, score: number, myVote: Waiting["myVote"], mine = false): Waiting {
   return {
-    track: { id: name, name, artists: [artist], image: null, durationMs: 200_000 },
+    track: { id: name, name, artists: [artist], image: null, durationMs: 200_000, explicit: false },
     addedBy: "",
+    addedByName: "Noor",
     addedByMe: mine,
     score,
     myVote,
+    startsAtMs: Date.now() + 5 * 60_000,
   };
 }
 
