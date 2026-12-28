@@ -169,7 +169,7 @@ export default function Points() {
             Points work on your own songs. Add one, then boost it, cut the line or call a duel.
           </Text>
           {party.ending === null && (
-            <Button icon="plus" kind="quiet" onPress={() => router.push("/add")} size="small" title="Add a song" />
+            <Button icon="plus" kind="quiet" onPress={() => router.dismissTo("/add")} size="small" title="Add a song" />
           )}
         </Card>
       ) : (

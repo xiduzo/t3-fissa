@@ -13,17 +13,10 @@ import { PersonTile } from "@/components/host/PersonTile";
 import { count } from "@/components/host/words";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
-import { type Tab, TabBar } from "@/components/TabBar";
 import { Text, Title } from "@/components/Text";
 import { useNow } from "@/lib/format";
 import { useParty } from "@/lib/party";
 import { font, WIDE } from "@/lib/theme";
-
-/** Leaves this tab for another one. The tabs swap, they do not stack. */
-function go(tab: Tab) {
-  if (tab === "queue") router.replace("/party");
-  if (tab === "settings") router.replace("/rules");
-}
 
 export default function People() {
   const party = useParty();
@@ -39,7 +32,7 @@ export default function People() {
 
   if (party === null) {
     return (
-      <Screen>
+      <Screen tabbed>
         <Title>Who's here</Title>
         <Skeleton height={260} radius={24} />
         <Skeleton height={20} width="50%" />
@@ -69,10 +62,7 @@ export default function People() {
   );
 
   return (
-    <Screen
-      footer={<TabBar active="people" onAdd={() => router.push("/add")} onSelect={go} people={here.length} />}
-      scroll
-    >
+    <Screen scroll tabbed>
       <Title>Who's here</Title>
       <HostCard
         canHandOver={here.some((member) => !member.isMe)}

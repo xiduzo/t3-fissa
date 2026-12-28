@@ -14,10 +14,15 @@ interface Props {
   padded?: boolean;
   /** Space between children when `padded`. Default 24. */
   gap?: number;
+  /**
+   * The screen is one of a party's tabs. The tab bar keeps the content clear
+   * of the bottom itself: on iOS a list scrolls under the bar.
+   */
+  tabbed?: boolean;
 }
 
 /** A full screen in the party's theme, clear of the notch and home indicator. */
-export function Screen({ children, scroll = false, footer, padded = true, gap = space.l }: Props) {
+export function Screen({ children, scroll = false, footer, padded = true, gap = space.l, tabbed = false }: Props) {
   const color = useColors();
   const inset = useSafeAreaInsets();
   const content = [styles.content, padded && { paddingHorizontal: space.l, gap }];
@@ -25,7 +30,11 @@ export function Screen({ children, scroll = false, footer, padded = true, gap = 
     <View
       style={[
         styles.screen,
-        { backgroundColor: color.background, paddingTop: inset.top + space.s, paddingBottom: inset.bottom },
+        {
+          backgroundColor: color.background,
+          paddingTop: inset.top + space.s,
+          paddingBottom: tabbed ? 0 : inset.bottom,
+        },
       ]}
     >
       {scroll ? (

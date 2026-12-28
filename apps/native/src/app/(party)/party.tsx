@@ -20,7 +20,6 @@ import { duelComing, spendRefusal } from "@/components/points/words";
 import { QueueRow } from "@/components/QueueRow";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
-import { type Tab, TabBar } from "@/components/TabBar";
 import { Text } from "@/components/Text";
 import { personName, queueLength, until, useNow } from "@/lib/format";
 import { act, useParty } from "@/lib/party";
@@ -59,17 +58,10 @@ export default function Party() {
     act(action).catch((error: unknown) => setProblem(refusal(error)));
   };
   const cast = (track: string, vote: fissa.Vote) => attempt(() => fissa.vote(track, vote));
-  const add = () => router.push("/add");
+  const add = () => router.navigate("/add");
   const pick = (duel: string, track: string) => {
     setPickProblem(null);
     act(() => fissa.duelVote(duel, track)).catch((error: unknown) => setPickProblem(spendRefusal(error)));
-  };
-  const select = (tab: Tab) => {
-    if (tab === "people") {
-      router.replace("/people");
-    } else if (tab === "settings") {
-      router.replace("/rules");
-    }
   };
 
   const wide = width >= WIDE;
@@ -110,7 +102,7 @@ export default function Party() {
           cover={wide ? 260 : 104}
           layout={wide ? "stack" : "card"}
           onAdd={add}
-          onPlaylists={() => router.push({ pathname: "/add", params: { show: "playlists" } })}
+          onPlaylists={() => router.navigate({ pathname: "/add", params: { show: "playlists" } })}
           onRetry={() => attempt(playHere)}
           onSignIn={() => attempt(() => signIn(true))}
           onSpeaker={() => router.push("/speaker")}
@@ -195,18 +187,8 @@ export default function Party() {
   );
 
   return (
-    <Screen
-      footer={
-        <TabBar
-          active="queue"
-          onAdd={add}
-          onSelect={select}
-          people={party.members.filter((member) => member.here).length}
-        />
-      }
-      gap={space.m}
-    >
-      <PartyHeader onPeople={() => router.replace("/people")} onPoints={() => router.push("/points")} party={party} />
+    <Screen gap={space.m} tabbed>
+      <PartyHeader onPeople={() => router.navigate("/people")} onPoints={() => router.push("/points")} party={party} />
       {wide ? (
         <View style={styles.columns}>
           <ScrollView contentContainerStyle={styles.side} showsVerticalScrollIndicator={false} style={styles.sideWidth}>
@@ -248,7 +230,7 @@ export default function Party() {
           if (out !== null) {
             dismiss(out.id);
           }
-          // iOS cannot open the Add screen, itself a modal, while the sheet still closes.
+          // The sheet closes first: a tab that changes under it would leave it open.
           setTimeout(add, SHEET_CLOSES_MS);
         }}
         out={openedSong === null ? out : null}
@@ -262,7 +244,7 @@ export default function Party() {
 /** The shape of the screen while the node starts. */
 function Loading() {
   return (
-    <Screen gap={space.m}>
+    <Screen gap={space.m} tabbed>
       <View accessibilityLabel="Loading the fissa" accessibilityRole="progressbar" accessible style={styles.top}>
         <Skeleton height={28} width="55%" />
         <Skeleton height={132} radius={radius.xxl} />

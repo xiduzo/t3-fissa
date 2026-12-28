@@ -1,6 +1,6 @@
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import * as fissa from "fissa-node";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 
 import { Banner } from "@/components/Banner";
@@ -36,20 +36,19 @@ const searchFor = (query: string) => fissa.search(query);
 const suggest = () => fissa.suggestions();
 const listPlaylists = () => fissa.playlists();
 
-function close() {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.replace("/party");
-  }
-}
-
 /** "Add songs": search Spotify, or pick from what fits and from your playlists. */
 export default function Add() {
   const party = useParty();
   const color = useColors();
   const params = useLocalSearchParams<{ show?: string }>();
   const [show, setShow] = useState<Show>(params.show === "playlists" ? "playlists" : "room");
+  // The tab stays open between visits, so a later "pick a playlist" arrives as a new parameter.
+  useEffect(() => {
+    if (params.show === "playlists") {
+      setShow("playlists");
+      router.setParams({ show: undefined });
+    }
+  }, [params.show]);
   const [query, setQuery] = useState("");
   /** The songs added on this visit, by id. */
   const [added, setAdded] = useState<readonly string[]>([]);
@@ -73,7 +72,7 @@ export default function Add() {
 
   if (party === null) {
     return (
-      <Screen>
+      <Screen tabbed>
         <Head />
         <SongRowsLoading />
       </Screen>
@@ -170,8 +169,16 @@ export default function Add() {
   }
 
   const count = added.length + Object.values(filled).reduce((sum, each) => sum + each, 0);
-  const footer =
-    count === 0 ? undefined : (
+  /** To "Your songs", and the next visit to this tab counts from zero. */
+  const done = () => {
+    setAdded([]);
+    setFilled({});
+    setQuery("");
+    router.push("/songs");
+  };
+  // Above the list, not at the bottom: there the tab bar is.
+  const tally =
+    count === 0 ? null : (
       <Card kind="light" style={styles.added}>
         <View accessibilityLiveRegion="polite" style={styles.text}>
           <Text variant="item">{songs(count)} added</Text>
@@ -179,14 +186,15 @@ export default function Add() {
             See when each one plays in Your songs.
           </Text>
         </View>
-        <Button label="Done, show your songs" onPress={() => router.replace("/songs")} size="small" title="Done" />
+        <Button label="Done, show your songs" onPress={done} size="small" title="Done" />
       </Card>
     );
 
   if (!party.signedIn || signedOut) {
     return (
-      <Screen footer={footer}>
+      <Screen tabbed>
         <Head />
+        {tally}
         <SpotifyCard
           onSignedIn={() => {
             setLost(false);
@@ -380,9 +388,10 @@ export default function Add() {
   const left = spots.limit - spots.used;
 
   return (
-    <Screen footer={footer} gap={space.m}>
+    <Screen gap={space.m} tabbed>
       <Head />
       <SearchField onChangeText={setQuery} value={query} />
+      {tally}
       {asked === "" && <Segmented onChange={setShow} options={shows} value={show} />}
       {closed ? (
         <Banner
@@ -432,17 +441,11 @@ export default function Add() {
 }
 
 function Head() {
-  return (
-    <View style={styles.head}>
-      <Title style={styles.fill}>Add songs</Title>
-      <IconButton icon="x" label="Close" onPress={close} size={40} />
-    </View>
-  );
+  return <Title>Add songs</Title>;
 }
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  head: { flexDirection: "row", alignItems: "center", gap: 12, paddingTop: space.s },
   list: { paddingBottom: space.l },
   text: { flex: 1, gap: 2 },
   added: { flexDirection: "row", alignItems: "center" },

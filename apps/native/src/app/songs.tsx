@@ -57,7 +57,8 @@ export default function Songs() {
     setProblem(null);
     act(action).catch((error: unknown) => setProblem(refusal(error)));
   };
-  const add = () => router.push("/add");
+  // Back to the tabs, on the one for adding.
+  const add = () => router.dismissTo("/add");
 
   const mine = party.queue
     .map((waiting, at) => ({ waiting, place: at + 1 }))

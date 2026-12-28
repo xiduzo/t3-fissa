@@ -18,7 +18,6 @@ import { Screen } from "@/components/Screen";
 import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Stepper } from "@/components/Stepper";
-import { type Tab, TabBar } from "@/components/TabBar";
 import { Title } from "@/components/Text";
 import { Toggle } from "@/components/Toggle";
 import { partyName, personName } from "@/lib/format";
@@ -27,12 +26,6 @@ import { signIn, signOut } from "@/lib/spotify";
 
 /** How often a duel comes when the host turns duels on. */
 const DUEL_EVERY = 6;
-
-/** Leaves this tab for another one. The tabs swap, they do not stack. */
-function go(tab: Tab) {
-  if (tab === "queue") router.replace("/party");
-  if (tab === "people") router.replace("/people");
-}
 
 /** A number as the stepper shows it, with a real minus sign. */
 function plain(value: number): string {
@@ -51,7 +44,7 @@ export default function RulesScreen() {
 
   if (party === null) {
     return (
-      <Screen>
+      <Screen tabbed>
         <Column>
           <Title>Room rules</Title>
           <Skeleton height={120} radius={20} />
@@ -92,10 +85,7 @@ export default function RulesScreen() {
   };
 
   return (
-    <Screen
-      footer={<TabBar active="settings" onAdd={() => router.push("/add")} onSelect={go} people={here} />}
-      scroll
-    >
+    <Screen scroll tabbed>
       <Column>
         <Title>Room rules</Title>
         <Problem text={problem} />
@@ -255,7 +245,7 @@ export default function RulesScreen() {
         onClose={() => setSheet(null)}
         onHandOverFirst={() => {
           setSheet(null);
-          router.replace("/people");
+          router.navigate("/people");
         }}
         party={party}
         visible={sheet === "leave"}

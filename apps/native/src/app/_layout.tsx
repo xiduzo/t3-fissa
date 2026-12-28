@@ -50,11 +50,8 @@ export default function Layout() {
         <Stack.Screen name="join" />
         <Stack.Screen name="speaker" options={{ presentation: "modal" }} />
         <Stack.Screen name="invite" options={{ presentation: "modal" }} />
-        {/* In a party. The three tabs swap without an animation. */}
-        <Stack.Screen name="party" options={{ gestureEnabled: false, animation: "none" }} />
-        <Stack.Screen name="people" options={{ gestureEnabled: false, animation: "none" }} />
-        <Stack.Screen name="rules" options={{ gestureEnabled: false, animation: "none" }} />
-        <Stack.Screen name="add" options={{ presentation: "modal" }} />
+        {/* In a party: the queue, adding songs, the people and the settings are tabs. */}
+        <Stack.Screen name="(party)" options={{ gestureEnabled: false }} />
         <Stack.Screen name="songs" />
         <Stack.Screen name="points" />
         <Stack.Screen name="wrap-up" options={{ presentation: "modal" }} />

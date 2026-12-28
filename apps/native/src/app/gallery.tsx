@@ -24,7 +24,6 @@ import { Segmented } from "@/components/Segmented";
 import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
 import { Stepper } from "@/components/Stepper";
-import { type Tab, TabBar } from "@/components/TabBar";
 import { Text, Title } from "@/components/Text";
 import { Toggle } from "@/components/Toggle";
 import { allColors, type TypeVariant, useColors } from "@/lib/theme";
@@ -97,7 +96,6 @@ function Line({ children }: { children: ReactNode }) {
 }
 
 export default function Gallery() {
-  const [tab, setTab] = useState<Tab>("queue");
   const [chip, setChip] = useState<"room" | "playlists" | "recent">("room");
   const [query, setQuery] = useState("");
   const [spots, setSpots] = useState(5);
@@ -109,7 +107,7 @@ export default function Gallery() {
   const color = useColors();
 
   return (
-    <Screen scroll gap={32} footer={<TabBar active={tab} onAdd={nothing} onSelect={setTab} people={12} />}>
+    <Screen scroll gap={32}>
       <Title>Gallery</Title>
 
       <Section name="Themes">
