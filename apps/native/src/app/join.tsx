@@ -29,11 +29,11 @@ const SLOW_MS = 12_000;
  * pastes one.
  */
 export default function Join() {
-  const { invite } = useLocalSearchParams<{ invite?: string }>();
+  const { invite, at } = useLocalSearchParams<{ invite?: string; at?: string }>();
   if (invite === undefined || invite === "") {
     return <PasteInvite />;
   }
-  return <Joining invite={invite} key={invite} />;
+  return <Joining at={at} invite={invite} key={invite} />;
 }
 
 function PasteInvite() {
@@ -103,7 +103,17 @@ type Stage =
   | { at: "elsewhere" }
   | { at: "failed"; code: string; why: string };
 
-function Joining({ invite }: { invite: string }) {
+/**
+ * Tells the node where the host is, when the link says so (`&at=ip:port`).
+ * For networks where devices cannot find each other by themselves.
+ */
+async function meet(invite: string, at: string | undefined) {
+  const host = invite.split("-")[2];
+  if (at === undefined || at === "" || host === undefined) return;
+  await fissa.know(host, at.split(","));
+}
+
+function Joining({ invite, at }: { invite: string; at?: string }) {
   const party = useParty();
   const [stage, setStage] = useState<Stage>({ at: "joining" });
   const [attempt, setAttempt] = useState(0);
@@ -129,6 +139,7 @@ function Joining({ invite }: { invite: string }) {
           if (live) setStage({ at: "nameless" });
           return;
         }
+        await meet(invite, at);
         await joinOnce(invite);
       }
       if (!live) return;

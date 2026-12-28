@@ -343,6 +343,14 @@ export function vote(track: string, vote: Vote): Promise<null> {
   return call("vote", { track, vote });
 }
 
+/**
+ * Tells the node where a member is (`ip:port`), for networks where devices
+ * cannot find each other by themselves.
+ */
+export function know(peer: string, addresses: string[]): Promise<null> {
+  return call("know", { peer, addresses });
+}
+
 /** Skips what is playing. Only the host can. */
 export function skip(): Promise<null> {
   return call("skip");
