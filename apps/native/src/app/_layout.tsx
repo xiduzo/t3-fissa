@@ -56,6 +56,7 @@ export default function Layout() {
         <Stack.Screen name="rules" options={{ gestureEnabled: false, animation: "none" }} />
         <Stack.Screen name="add" options={{ presentation: "modal" }} />
         <Stack.Screen name="songs" />
+        <Stack.Screen name="points" />
         <Stack.Screen name="wrap-up" options={{ presentation: "modal" }} />
         <Stack.Screen name="recap" options={{ gestureEnabled: false }} />
         <Stack.Screen name="gallery" />

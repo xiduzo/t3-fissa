@@ -13,6 +13,10 @@ import { Stage } from "@/components/party/Stage";
 import { TrackSheet } from "@/components/party/TrackSheet";
 import { useVotedOut, VotedOutSheet } from "@/components/party/VotedOutSheet";
 import { refusal } from "@/components/party/words";
+import { DuelResult, useDuelResult } from "@/components/points/DuelResult";
+import { DuelStage } from "@/components/points/DuelStage";
+import { SpendNews, useNewSpend } from "@/components/points/SpendNews";
+import { duelComing, spendRefusal } from "@/components/points/words";
 import { QueueRow } from "@/components/QueueRow";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
@@ -36,6 +40,9 @@ export default function Party() {
   const [problem, setProblem] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const { next: out, dismiss } = useVotedOut(party?.votedOut ?? NO_SONGS_OUT, now);
+  const [pickProblem, setPickProblem] = useState<string | null>(null);
+  const decided = useDuelResult(party?.duels ?? null);
+  const spent = useNewSpend(party?.shop.spends ?? null, now);
 
   if (party === null) {
     return <Loading />;
@@ -53,6 +60,10 @@ export default function Party() {
   };
   const cast = (track: string, vote: fissa.Vote) => attempt(() => fissa.vote(track, vote));
   const add = () => router.push("/add");
+  const pick = (duel: string, track: string) => {
+    setPickProblem(null);
+    act(() => fissa.duelVote(duel, track)).catch((error: unknown) => setPickProblem(spendRefusal(error)));
+  };
   const select = (tab: Tab) => {
     if (tab === "people") {
       router.replace("/people");
@@ -66,6 +77,8 @@ export default function Party() {
   const queue = party.queue;
   const openedAt = opened === null ? -1 : queue.findIndex((waiting) => waiting.track.id === opened);
   const openedSong = queue[openedAt] ?? null;
+  const duel = party.duels.open;
+  const coming = party.duels.coming === null ? null : duelComing(party.duels.coming, playing !== null);
 
   const news = (
     <>
@@ -78,36 +91,46 @@ export default function Party() {
         />
       )}
       <PartyNews now={now} party={party} />
+      {spent !== null && duel === null && <SpendNews spend={spent} />}
+      {coming !== null && duel === null && decided === null && (
+        <Banner icon="zap" kind="strip" note={coming.note === "" ? undefined : coming.note} title={coming.title} />
+      )}
     </>
   );
 
-  const stage = (
-    <>
-      <Stage
-        cover={wide ? 260 : 104}
-        layout={wide ? "stack" : "card"}
-        onAdd={add}
-        onPlaylists={() => router.push({ pathname: "/add", params: { show: "playlists" } })}
-        onRetry={() => attempt(playHere)}
-        onSignIn={() => attempt(() => signIn(true))}
-        onSpeaker={() => router.push("/speaker")}
-        party={party}
-      />
-      {party.isHost && playing !== null && party.playerStopped === null && (
-        <View style={styles.skip}>
-          <Button
-            icon="skip-forward"
-            kind="quiet"
-            label={`Skip ${playing.track.name}`}
-            onPress={() => attempt(fissa.skip)}
-            size="small"
-            title="Skip this song"
-          />
-        </View>
-      )}
-      <NextRace onVote={cast} playing={playing} queue={queue} />
-    </>
-  );
+  // A duel takes the place of what plays, and so does its result for a moment.
+  const stage =
+    duel !== null ? (
+      <DuelStage duel={duel} height={wide ? 200 : 176} onPick={(track) => pick(duel.id, track)} problem={pickProblem} />
+    ) : decided !== null ? (
+      <DuelResult cover={wide ? 200 : 148} duel={decided} streak={party.duels.streak} />
+    ) : (
+      <>
+        <Stage
+          cover={wide ? 260 : 104}
+          layout={wide ? "stack" : "card"}
+          onAdd={add}
+          onPlaylists={() => router.push({ pathname: "/add", params: { show: "playlists" } })}
+          onRetry={() => attempt(playHere)}
+          onSignIn={() => attempt(() => signIn(true))}
+          onSpeaker={() => router.push("/speaker")}
+          party={party}
+        />
+        {party.isHost && playing !== null && party.playerStopped === null && (
+          <View style={styles.skip}>
+            <Button
+              icon="skip-forward"
+              kind="quiet"
+              label={`Skip ${playing.track.name}`}
+              onPress={() => attempt(fissa.skip)}
+              size="small"
+              title="Skip this song"
+            />
+          </View>
+        )}
+        <NextRace onVote={cast} playing={playing} queue={queue} />
+      </>
+    );
 
   // With nothing playing and nothing waiting, the stage already says so.
   const upNext = (playing !== null || queue.length > 0) && (
@@ -183,7 +206,7 @@ export default function Party() {
       }
       gap={space.m}
     >
-      <PartyHeader onPeople={() => router.replace("/people")} party={party} />
+      <PartyHeader onPeople={() => router.replace("/people")} onPoints={() => router.push("/points")} party={party} />
       {wide ? (
         <View style={styles.columns}>
           <ScrollView contentContainerStyle={styles.side} showsVerticalScrollIndicator={false} style={styles.sideWidth}>
@@ -215,6 +238,8 @@ export default function Party() {
             : undefined
         }
         place={openedAt + 1}
+        points={party.points}
+        shop={party.shop}
         waiting={openedSong}
       />
       <VotedOutSheet

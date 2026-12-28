@@ -1,8 +1,9 @@
-import type { Vote, Waiting } from "fissa-node";
+import type { Shop, Vote, Waiting } from "fissa-node";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { Cover } from "@/components/Cover";
 import { Icon } from "@/components/Icon";
+import { TrackSpends } from "@/components/points/TrackSpends";
 import { Row } from "@/components/Row";
 import { Sheet } from "@/components/Sheet";
 import { Text } from "@/components/Text";
@@ -23,10 +24,16 @@ interface Props {
   onTakeOut?: (track: string) => void;
   /** Present when a link to the member's own songs makes sense here. */
   onYourSongs?: () => void;
+  /**
+   * What points buy and how many the member has. With these, the sheet of
+   * one of the member's own songs offers to spend them on it.
+   */
+  shop?: Shop;
+  points?: number;
 }
 
 /** A closer look at one waiting song: push it up or down, or take it out. */
-export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourSongs }: Props) {
+export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourSongs, shop, points }: Props) {
   const color = useColors();
   // The song and its place stay on the sheet while it slides away.
   const shown = useLast(waiting);
@@ -83,6 +90,10 @@ export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourS
         {push("up")}
         {push("down")}
       </View>
+
+      {mine && shop !== undefined && points !== undefined && (
+        <TrackSpends key={track.id} points={points} shop={shop} waiting={shown} />
+      )}
 
       {(onTakeOut !== undefined || onYourSongs !== undefined) && (
         <View style={[styles.more, { borderTopColor: color.line }]}>
