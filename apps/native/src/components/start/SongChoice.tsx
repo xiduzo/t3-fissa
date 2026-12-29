@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { Cover } from "@/components/Cover";
 import { Icon } from "@/components/Icon";
 import { Text } from "@/components/Text";
-import { radius, useColors } from "@/lib/theme";
+import { useColors } from "@/lib/theme";
 
 interface Props {
   track: Track;
@@ -33,7 +33,7 @@ export function SongChoice({
       onPress={onPress}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      <Cover uri={track.image} size={72} radius={radius.m} />
+      <Cover uri={track.image} size={72} />
       <View style={styles.text}>
         <Text numberOfLines={1} variant="item" style={styles.name}>
           {track.name}

@@ -6,6 +6,7 @@ import { Icon } from "@/components/Icon";
 import { TrackSpends } from "@/components/points/TrackSpends";
 import { Row } from "@/components/Row";
 import { Sheet } from "@/components/Sheet";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text } from "@/components/Text";
 import { clock, personName } from "@/lib/format";
 import { radius, useColors } from "@/lib/theme";
@@ -83,6 +84,9 @@ export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourS
             {mine ? "added by you" : `added by ${personName(shown.addedByName)}`} ·{" "}
             {at === 1 ? "#1 next" : `#${at ?? place} in the queue`}
           </Text>
+          <View style={styles.spotify}>
+            <SpotifyLink track={track.id} />
+          </View>
         </View>
       </View>
 
@@ -128,6 +132,7 @@ export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourS
 const styles = StyleSheet.create({
   song: { flexDirection: "row", alignItems: "center", gap: 16 },
   text: { flex: 1, gap: 4 },
+  spotify: { paddingTop: 6 },
   pushes: { flexDirection: "row", gap: 8 },
   push: {
     flex: 1,

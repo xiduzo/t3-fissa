@@ -75,8 +75,8 @@ export function DuelResult({ duel, streak, cover = 148 }: Props) {
         {winner === null ? (
           <>
             <View style={styles.pair}>
-              <Cover radius={radius.l} size={cover * 0.6} uri={duel.a.track.image} />
-              <Cover radius={radius.l} size={cover * 0.6} uri={duel.b.track.image} />
+              <Cover size={cover * 0.6} uri={duel.a.track.image} />
+              <Cover size={cover * 0.6} uri={duel.b.track.image} />
             </View>
             <Text center numberOfLines={2} variant="display">
               {duel.a.votes === duel.b.votes ? "It's a tie" : "No winner"}
@@ -88,7 +88,7 @@ export function DuelResult({ duel, streak, cover = 148 }: Props) {
         ) : (
           <>
             <View style={styles.shadow}>
-              <Cover radius={radius.xxl} size={cover} uri={winner.track.image} />
+              <Cover size={cover} uri={winner.track.image} />
             </View>
             <Text center numberOfLines={2} variant="display">
               {winner.track.name}
@@ -117,7 +117,7 @@ export function DuelResult({ duel, streak, cover = 148 }: Props) {
 const styles = StyleSheet.create({
   card: { alignItems: "center", gap: 12, borderRadius: radius.xxl, paddingVertical: 24, paddingHorizontal: 20 },
   pair: { flexDirection: "row", gap: 12 },
-  shadow: { borderRadius: radius.xxl, boxShadow: "0 12px 28px rgba(0, 0, 0, 0.35)" },
+  shadow: { borderRadius: 4, boxShadow: "0 12px 28px rgba(0, 0, 0, 0.35)" },
   streak: {
     flexDirection: "row",
     alignItems: "center",

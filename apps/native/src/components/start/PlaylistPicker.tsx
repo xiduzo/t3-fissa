@@ -69,7 +69,7 @@ export function PlaylistPicker({ playlists, chosen, onChoose }: Props) {
         ? [0, 1, 2].map((at) => (
             <View key={at} style={styles.tile}>
               <View style={styles.ring}>
-                <Skeleton width={SIZE} height={SIZE} radius={radius.l} />
+                <Skeleton width={SIZE} height={SIZE} radius={4} />
               </View>
               <Skeleton width={72} height={12} />
             </View>
@@ -79,7 +79,7 @@ export function PlaylistPicker({ playlists, chosen, onChoose }: Props) {
               playlist.id,
               playlist.name,
               playlist.tracks === 1 ? "1 song" : `${playlist.tracks} songs`,
-              <Cover uri={playlist.image} size={SIZE} radius={radius.l} />,
+              <Cover uri={playlist.image} size={SIZE} />,
             ),
           )}
       {playlists !== null &&
@@ -103,7 +103,8 @@ const styles = StyleSheet.create({
   tile: { width: SIZE + 6, gap: 6 },
   ring: {
     borderWidth: 3,
-    borderRadius: radius.l + 3,
+    // A cover has corners of 4 (Spotify's rule), and the ring sits 3 outside it.
+    borderRadius: 7,
     alignSelf: "flex-start",
     borderColor: "transparent",
   },

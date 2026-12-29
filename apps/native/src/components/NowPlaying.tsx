@@ -1,6 +1,6 @@
 import type { Playing } from "fissa-node";
 import { useEffect, useState } from "react";
-import { Image, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { radius, space, useColors } from "@/lib/theme";
 
@@ -8,6 +8,7 @@ import { Cover } from "./Cover";
 import { EmptyState } from "./EmptyState";
 import type { IconName } from "./Icon";
 import { ProgressBar } from "./ProgressBar";
+import { SpotifyLink } from "./SpotifyLink";
 import { Text } from "./Text";
 
 function clock(ms: number): string {
@@ -78,7 +79,7 @@ export function NowPlaying({ playing, waiting, cover, addedByName, layout, empty
     return (
       <View style={styles.stack}>
         <View style={styles.shadow}>
-          <Cover uri={playing.track.image} size={cover} radius={radius.xxl} />
+          <Cover uri={playing.track.image} size={cover} />
         </View>
         <View style={styles.stackText}>
           <Text variant="captionStrong" tone="accent" style={styles.eyebrow}>
@@ -100,23 +101,17 @@ export function NowPlaying({ playing, waiting, cover, addedByName, layout, empty
             {clock(playing.durationMs)}
           </Text>
         </View>
+        <View style={styles.stackLink}>
+          <SpotifyLink track={playing.track.id} />
+        </View>
       </View>
     );
   }
 
   return (
-    <View style={[styles.card, { borderColor: color.line, backgroundColor: color.background }]}>
-      {playing.track.image !== null && (
-        <Image
-          accessibilityIgnoresInvertColors
-          blurRadius={24}
-          source={{ uri: playing.track.image }}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: `${color.background}D0` }]} />
+    <View style={[styles.card, { borderColor: color.line, backgroundColor: color.raised }]}>
       <View style={styles.shadow}>
-        <Cover uri={playing.track.image} size={cover} radius={radius.l} />
+        <Cover uri={playing.track.image} size={cover} />
       </View>
       <View style={styles.cardText}>
         <Text variant="captionStrong" tone="accent" style={styles.eyebrow}>
@@ -136,6 +131,9 @@ export function NowPlaying({ playing, waiting, cover, addedByName, layout, empty
             {clock(played)}
           </Text>
         </View>
+        <View style={styles.cardLink}>
+          <SpotifyLink track={playing.track.id} />
+        </View>
       </View>
     </View>
   );
@@ -151,7 +149,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
-  shadow: { borderRadius: radius.l, boxShadow: "0 8px 20px rgba(0, 0, 0, 0.5)" },
+  shadow: { borderRadius: 4, boxShadow: "0 8px 20px rgba(0, 0, 0, 0.5)" },
   cardText: { flex: 1, gap: 4 },
   eyebrow: { fontSize: 10, lineHeight: 12, letterSpacing: 0.4 },
   by: { color: "#FFFFFFB0" },
@@ -162,4 +160,6 @@ const styles = StyleSheet.create({
   stack: { alignItems: "center", gap: space.s },
   stackText: { alignSelf: "stretch", alignItems: "center", gap: 4, marginTop: space.m },
   times: { alignSelf: "stretch", flexDirection: "row", justifyContent: "space-between" },
+  cardLink: { paddingTop: 8 },
+  stackLink: { alignSelf: "center", paddingTop: space.s },
 });

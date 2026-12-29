@@ -53,9 +53,13 @@ export function Stage({ party, cover, layout, onAdd, onPlaylists, onSpeaker, onS
         />
       );
     }
-    const body = why.includes("refused")
-      ? "Spotify will not play from this account. Playing music needs Spotify Premium."
-      : why.includes("reach")
+    // Spotify answers 403 for an account without Premium, and for a speaker
+    // that takes no commands from apps. Its answer says which.
+    const body = /premium/i.test(why)
+      ? "Spotify only lets apps play music for Premium accounts. The account on this phone isn't one. The queue is safe."
+      : why.includes("refused")
+        ? "Spotify turned this phone away. Some speakers can't be controlled by apps: try another one. The queue is safe."
+        : why.includes("reach")
         ? "This phone can't reach Spotify. The queue is safe."
         : "This phone stopped playing. The queue is safe.";
     return (

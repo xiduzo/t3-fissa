@@ -30,7 +30,7 @@ export function NearbyCard({ fissa, onJoin }: Props) {
       </View>
       {playing !== null && (
         <View style={styles.playing}>
-          <Cover uri={playing.image} size={36} radius={18} />
+          <Cover uri={playing.image} size={36} />
           <View style={styles.song}>
             <Text variant="overline" tone="accent">
               Now playing

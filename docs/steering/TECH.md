@@ -94,11 +94,40 @@ The native build compiles `crates/fissa-mobile` itself. Nothing binary is checke
   stand-in.
 - **Spotify changes its Web API, and says so only in its changelog.** In February
   2026 it moved `GET /playlists/{id}/tracks` to `/items`, renamed `track` to `item`
-  and `tracks` to `items` in playlist answers, capped a search at 10 results, and
-  took `product` out of `/me` and `linked_from` out of a track for some apps. The
-  client reads both names and treats a missing `product` as unknown. Read
-  [the changelog](https://developer.spotify.com/documentation/web-api/references/changes/february-2026)
-  before a release, and again when a call that worked starts to fail.
+  and `tracks` to `items` in playlist answers, and capped a search at 10 results.
+  In December 2026 it split the API in two tiers with a specification each.
+  **Business** (this app) still sends `product` on `/me` and `linked_from` on a
+  track. **Personal** sends neither, so the client treats a missing `product` as
+  unknown, and a relinked track it cannot recognise is started by hand at the end
+  of the one before. Compare the calls with
+  [both specifications](https://developer.spotify.com/reference/web-api/open-api-schema-business.yaml)
+  and read the changelog before a release, and again when a call that worked
+  starts to fail. Last compared: 29 December 2026.
+- **Every read names the account's market.** `market=from_token` makes Spotify say
+  whether the account can play a track (`is_playable`) and name the track that was
+  asked for when it plays another recording (`linked_from`). Without it Spotify
+  does neither. Search, playlists and top tracks leave out what cannot be played.
+- **A Spotify sign-in ends, and only Spotify says when.** A refresh token lasts
+  180 days from the sign-in and a refresh does not extend it. `invalid_grant` on a
+  refresh is the one answer that means "sign in again": the app then deletes its
+  tokens. Anything else (no network, 429, 5xx, `invalid_client`) keeps them and
+  tries again. Spotify replaces the refresh token on a refresh, so refreshes run
+  one at a time and read the kept tokens when they start, never a copy from
+  earlier (`apps/native/src/lib/spotify.ts`).
+- **Spotify's Developer Policy decides parts of the UI.** Cover art is shown whole,
+  with corners of 4 (8 on a large screen), nothing on top of it and no blur: the
+  `Cover` component takes no radius for that reason. Where covers and titles show,
+  Spotify's logo and a link back to the track show too (`SpotifyLink`). Nothing in
+  the app uses Spotify's green, its fonts or a name that starts with "Spot". The
+  policy also forbids games, selling anything in an app that plays music, and apps
+  for venues. Read [the policy](https://developer.spotify.com/policy) and
+  [the design guidelines](https://developer.spotify.com/documentation/design)
+  before adding a feature that shows or plays Spotify content.
+- **No Spotify content goes into an AI coding tool.** Spotify's Developer Terms
+  (for existing apps from 7 January 2027) allow its documentation and API shapes
+  there, and nothing else: no titles, covers, playlists or account data. Test with
+  made-up songs (the gallery, the stand-in in the tests), not with screenshots of
+  a signed-in account.
 - **A track in Spotify's own queue cannot be taken out.** The player puts one track
   there at a time and writes it down first
   ([ADR-0007](../adr/0007-the-next-track-is-lined-up-in-the-players-log.md)). Do not

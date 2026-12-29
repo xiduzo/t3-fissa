@@ -59,7 +59,10 @@ cd crates/fissa-node && cargo run --example party -- host "Kitchen"   # a second
 
 ## Known gaps
 
-- Which fields Spotify still sends to this app is not known: `product` on `/me` (the Premium note) and `linked_from` on a track (how the player knows a relinked track is the one it lined up). Both were taken away from some apps in February 2026. Look at a real answer on the first run with a real account.
+- Spotify's specification for Business apps lists `product` on `/me` (the Premium note) and `linked_from` on a track (how the player knows a relinked track is the one it lined up). No real answer has been looked at. Look at one on the first run with a real account, without pasting it into an AI tool.
+- The token handling in `apps/native/src/lib/spotify.ts` has no automated test. Check by hand: sign in to search, choose a speaker, and see that the music still plays after the first refresh (within the hour); take the app's access away under Apps in the Spotify account and see that the app asks to sign in again.
+- Spotify's rules for showing its content are met where a song plays and on a song's sheet. Still open: search results, the recap and the pick-a-song screens show covers and titles without a link back to Spotify; the link always says "Open Spotify" and does not change to "Get Spotify free" on a phone without the Spotify app; an explicit badge is not shown (South Korea requires one).
+- Spotify's Developer Terms ask for an end-user agreement with five fixed points, and for the privacy policy to be shown before sign-up. The site has the privacy page. The app does not link it and there is no agreement.
 - No automated test drives the screens.
 - Nothing has run on a real phone yet.
 
