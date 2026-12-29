@@ -84,6 +84,25 @@ Then type `add <id> <name>`, `up <id>`, `down <id>`, `host <n>`, `end` or `quit`
 
 An Android emulator cannot find a node on the Mac by itself. Give the link the node's address: `com.fissa://join?invite=fissa1-…&at=10.0.2.2:<port>`, where the port is the node's UDP port (`lsof -nP -iUDP | grep party`).
 
+## The Spotify app
+
+What to fill in for the app in [Spotify's developer dashboard](https://developer.spotify.com/dashboard).
+Spotify shows the name on its sign-in page.
+
+| Field        | Value |
+| ------------ | ----- |
+| App name     | `Fissa` |
+| Description  | Fissa lets friends in one room build a queue together. Everyone adds songs and votes, and the song with the most votes plays next on the host's Spotify Premium account. No Fissa account and no server: everything stays on the phones in the room. |
+| Website      | The address of the site, once it is live |
+| Redirect URI | `com.fissa://redirect` |
+| APIs used    | Web API |
+
+Spotify's [Developer Policy](https://developer.spotify.com/policy) sets the limits for
+these words: the name must not begin with "Spot" or sound like Spotify, and nothing
+may suggest that Spotify made or backs the app. Saying what the app does "on Spotify"
+is fine. Keep games, venues and money out of the description: the policy forbids all
+three.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
