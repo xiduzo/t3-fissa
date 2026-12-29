@@ -6,6 +6,8 @@ import * as SecureStore from "expo-secure-store";
 import * as fissa from "fissa-node";
 import { useSyncExternalStore } from "react";
 
+import { meetTheMac } from "./emulator";
+
 const SECRET = "fissa.device-secret";
 const POLL_MS = 300;
 
@@ -23,6 +25,7 @@ export function startNode(): Promise<void> {
       await SecureStore.setItemAsync(SECRET, secret);
     }
     look();
+    meetTheMac();
   })().catch((error: unknown) => {
     starting = undefined;
     throw error;
