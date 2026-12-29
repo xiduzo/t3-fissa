@@ -321,7 +321,13 @@ fn a_member_calls_a_duel_for_their_track() {
         (duel.a.added_by_name.as_str(), duel.b.added_by_me),
         ("Noor", true)
     );
-    assert_eq!(duel.closes_at_ms - duel.opened_at_ms, 10_000);
+    // The player reads the clock for the end of the duel. The entry gets
+    // its time a moment later, from a second look at the clock.
+    let open_for = duel.closes_at_ms - duel.opened_at_ms;
+    assert!(
+        (9_000..=10_000).contains(&open_for),
+        "the duel is open for {open_for} ms"
+    );
     assert!(!duel.decided);
     assert_eq!(view.duels.coming, None);
     assert_eq!(view.members[1].points, 25);
