@@ -115,6 +115,7 @@ fn a_removed_member_is_not_heard() {
 
     let heard = Party::fold(&ann.key, &ops);
     assert_eq!(order(&heard), ["noise", "song"]);
+    assert!(!heard.removed(&troll.key));
 
     let mut ops = ops.to_vec();
     ops.push(ann.host(0, HostAction::Remove { member: troll.key }));
@@ -122,6 +123,8 @@ fn a_removed_member_is_not_heard() {
 
     assert_eq!(order(&party), ["song"]);
     assert_eq!(party.queue[0].score, 0);
+    assert!(party.removed(&troll.key));
+    assert!(!party.removed(&ann.key));
 }
 
 #[test]
@@ -136,6 +139,7 @@ fn the_host_cannot_be_removed() {
     let party = Party::fold(&owner.key, &ops);
 
     assert_eq!(order(&party), ["song"]);
+    assert!(!party.removed(&owner.key));
 }
 
 #[test]

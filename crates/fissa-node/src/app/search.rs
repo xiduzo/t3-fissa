@@ -19,6 +19,10 @@
 //! - **Repeated.** Gossip can lose a message, so the asker says its ask
 //!   again every second until an answer comes. A device searches once for
 //!   an ask and says its answer again when the ask is repeated.
+//! - **Over links too.** A member reached only over a link (see
+//!   [`crate::link`]) is not on the gossip topic. So a device says what it
+//!   says on its links as well, and passes a member's message on from the
+//!   network to its links and from its links to the network.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +34,7 @@ use futures_util::StreamExt;
 use p2panda_core::{Hash, Signature, SigningKey, Topic, VerifyingKey};
 use p2panda_net::gossip::{GossipHandle, DEFAULT_MAX_MESSAGE_SIZE};
 use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
+use tokio::sync::{broadcast, oneshot};
 use tokio::task::JoinHandle;
 
 use super::nearby::{COVERS, COVER_LENGTH, MOST_ARTISTS, TRACK_LENGTH};
@@ -157,6 +161,9 @@ enum Said {
     /// The asker asks too much: nothing was searched.
     SlowDown { id: String, at: u64 },
 }
+
+/// The channel of a link that asks and answers are said on.
+const ON_LINKS: u8 = 1;
 
 /// A message as it is sent: the sender's key, their signature, the message.
 /// The signature is over the party and the message, so a message cannot be
@@ -289,6 +296,9 @@ impl Shared {
     async fn say(&self, said: Said) {
         // Best effort: an ask is said again, and so is its answer.
         if let Some(bytes) = sealed(&self.key, &self.party, said) {
+            if let Some(fissa) = self.fissa.upgrade() {
+                fissa.say_on_links(ON_LINKS, &bytes);
+            }
             let _ = self.handle.publish(bytes).await;
         }
     }
@@ -301,16 +311,17 @@ impl Shared {
     }
 
     /// Takes in what another device said. Anything that is not a signed
-    /// message of a member who is here is dropped.
-    fn hear(self: &Arc<Self>, bytes: &[u8]) {
+    /// message of a member who is here is dropped. Returns whether it was
+    /// one: only those are passed on.
+    fn hear(self: &Arc<Self>, bytes: &[u8]) -> bool {
         let Some((by, said)) = opened(&self.party, bytes) else {
-            return;
+            return false;
         };
         let Some((party, me)) = self.party() else {
-            return;
+            return false;
         };
         if !here(&party, &by) {
-            return;
+            return false;
         }
         match said {
             Said::Ask { id, query, .. } => {
@@ -327,6 +338,24 @@ impl Shared {
                 self.answered(&id, Reply::Found(tracks));
             }
             Said::SlowDown { id, .. } => self.answered(&id, Reply::SlowDown),
+        }
+        true
+    }
+
+    /// Takes in what the network said, and passes it on to the links.
+    fn network_said(self: &Arc<Self>, bytes: &[u8]) {
+        if self.hear(bytes) {
+            if let Some(fissa) = self.fissa.upgrade() {
+                fissa.say_on_links(ON_LINKS, bytes);
+            }
+        }
+    }
+
+    /// Takes in what a link said, and passes it on to the network. The
+    /// links pass it on among themselves.
+    async fn link_said(self: &Arc<Self>, bytes: Vec<u8>) {
+        if self.hear(&bytes) {
+            let _ = self.handle.publish(bytes).await;
         }
     }
 
@@ -459,6 +488,7 @@ impl Searches {
     ) -> Result<Self, node::Error> {
         let handle = node.gossip(topic(&party)).await?;
         let mut said = handle.subscribe();
+        let mut on_links = fissa.heard_on_links();
         let shared = Arc::new(Shared {
             key,
             party,
@@ -472,11 +502,24 @@ impl Searches {
         let listener = tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
-                while let Some(bytes) = said.next().await {
-                    // An error means this listener fell behind and messages
-                    // were dropped. An ask is said again.
-                    if let Ok(bytes) = bytes {
-                        shared.hear(&bytes);
+                let mut links = true;
+                loop {
+                    tokio::select! {
+                        bytes = said.next() => match bytes {
+                            Some(Ok(bytes)) => shared.network_said(&bytes),
+                            // This listener fell behind and messages were
+                            // dropped. An ask is said again.
+                            Some(Err(_)) => {}
+                            None => return,
+                        },
+                        heard = on_links.recv(), if links => match heard {
+                            Ok((ON_LINKS, bytes)) => shared.link_said(bytes).await,
+                            // Another kind of message, or this listener
+                            // fell behind.
+                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                            // The party was let go.
+                            Err(broadcast::error::RecvError::Closed) => links = false,
+                        },
                     }
                 }
             }

@@ -946,6 +946,7 @@ dependencies = [
  "p2panda-store",
  "p2panda-stream",
  "p2panda-sync",
+ "postcard",
  "reqwest",
  "rustls",
  "serde",

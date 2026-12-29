@@ -1,14 +1,18 @@
 //! The app's door into the node.
 //!
-//! The whole surface is three C functions: [`fissa_call`] takes the name of
-//! an operation and a JSON request and gives back a JSON answer,
-//! [`fissa_string_free`] gives that answer back, and [`fissa_abi_version`]
-//! lets the app refuse a library it was not built for. Android reaches the
-//! same [`call`] through JNI (see `android.rs`).
+//! What the app does goes through three C functions: [`fissa_call`] takes
+//! the name of an operation and a JSON request and gives back a JSON
+//! answer, [`fissa_string_free`] gives that answer back, and
+//! [`fissa_abi_version`] lets the app refuse a library it was not built
+//! for. Android reaches the same [`call`] through JNI (see `android.rs`).
 //!
-//! Only strings cross the boundary: no handles and no callbacks. The app
-//! learns about changes by asking for `version` and fetching a new `view`
-//! when the number has moved.
+//! Only strings cross there: no handles and no callbacks. The app learns
+//! about changes by asking for `version` and fetching a new `view` when the
+//! number has moved.
+//!
+//! The phone's radio has three functions more, in [`radio`]. They carry
+//! bytes, which a string cannot, and they too are only ever called by the
+//! native side.
 
 use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
@@ -17,7 +21,7 @@ use std::panic::catch_unwind;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use fissa_core::{Ending, TrackId, Vote};
-use fissa_node::app::{App, AppError, Buy, Invite, RulesView, Settings};
+use fissa_node::app::{App, AppError, Buy, Invite, RadioEvent, RulesView, Settings};
 use fissa_node::spotify::Track;
 use p2panda_core::VerifyingKey;
 use serde::de::DeserializeOwned;
@@ -26,6 +30,7 @@ use serde_json::{json, Value};
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod radio;
 
 /// Goes up when an operation or a field is renamed, removed or changes
 /// meaning. New operations and new optional fields leave it alone.
@@ -340,6 +345,10 @@ fn told(op: &str, request: Option<&str>) -> Result<(), Fault> {
         "duelVote" => {
             let vote: DuelVote = read(request)?;
             app()?.duel_vote(&vote.duel, &vote.pick)?;
+        }
+        "radio" => {
+            let event: RadioEvent = read(request)?;
+            app()?.radio(event);
         }
         "know" => {
             let know: Know = read(request)?;

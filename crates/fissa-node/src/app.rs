@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use fissa_core::{
     Action, Ending, HostAction, Party, Purchase, Refusal, Rules, TrackId, TrackInfo, Vote,
@@ -22,6 +23,7 @@ use thiserror::Error;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
+use crate::link::Limits;
 use crate::node::{self, Config, Fissa, Node};
 use crate::player::{self, OnSpotify};
 use crate::spotify::{self, Account, Device, Playlist, Spotify, Track};
@@ -216,6 +218,8 @@ pub struct App {
     profile_file: Option<PathBuf>,
     /// Where this device hears of parties and announces its own.
     lobby: nearby::Lobby,
+    /// What the phone's Bluetooth is asked to do, and the links it carries.
+    radio: radio::Radio,
     // Last: the node's tasks run on it, so it has to outlive them.
     runtime: Runtime,
 }
@@ -243,10 +247,12 @@ impl App {
         if let Some(folder) = &settings.data {
             std::fs::create_dir_all(folder).map_err(|error| AppError::Start(error.to_string()))?;
         }
+        let links = Limits::default();
         let config = Config {
             network_id: settings.network_id,
             bind: settings.bind,
             mdns: settings.mdns,
+            links,
             store: settings
                 .data
                 .as_ref()
@@ -271,6 +277,7 @@ impl App {
             ))
             .map_err(|error| AppError::Start(error.to_string()))?;
         let app = Self {
+            radio: radio::Radio::new(key.verifying_key(), links),
             key,
             node,
             joined: Mutex::new(None),
@@ -418,6 +425,7 @@ impl App {
         });
         self.play(joined.as_mut());
         drop(joined);
+        self.radio.work_for(Some(invite.topic));
         self.lobby.announce(&self.runtime, &fissa, invite);
         if let Some(file) = &self.party_file {
             // Best effort: without the file a restart leaves the party.
@@ -459,10 +467,11 @@ impl App {
                 // Dropping the party stops its sync. Give the goodbye a
                 // moment to reach the devices that are connected.
                 self.runtime.block_on(async {
-                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 });
             }
         }
+        self.radio.work_for(None);
         self.retire(left);
         if let Some(file) = &self.party_file {
             let _ = std::fs::remove_file(file);
@@ -853,6 +862,58 @@ impl App {
         view::inside(outside, invite, &party, &me, node::now())
     }
 
+    /// Takes in what the phone's radio reports. See [`RadioEvent`].
+    pub fn radio(&self, event: RadioEvent) {
+        match event {
+            RadioEvent::State { on } => self.radio.turned(on),
+            RadioEvent::Seen { device, tag } => {
+                if let Ok(fissa) = self.fissa() {
+                    self.radio.seen(&fissa, &device, &tag);
+                }
+            }
+            RadioEvent::Opened {
+                link,
+                device,
+                dialed,
+            } => {
+                // Outside a party there is nothing to link: the connection
+                // stays unknown, and the radio is told to close it when it
+                // asks for bytes to send.
+                if let Ok(fissa) = self.fissa() {
+                    self.radio
+                        .opened(&self.runtime, &fissa, link, device, dialed);
+                }
+            }
+            RadioEvent::Closed { link } => self.radio.closed(link),
+            RadioEvent::Failed { device } => self.radio.failed(&device),
+        }
+    }
+
+    /// The next thing the phone's radio is asked to do. Waits up to `wait`
+    /// for one. Call it from a thread of its own, in a loop.
+    #[must_use]
+    pub fn radio_next(&self, wait: Duration) -> Option<Command> {
+        self.radio.next_command(wait)
+    }
+
+    /// Hands over bytes that arrived on a connection. It waits while the
+    /// node is behind, so the radio stops reading and the other phone stops
+    /// sending. Returns `false` when the link is over: close the
+    /// connection.
+    #[must_use]
+    pub fn link_received(&self, link: u64, bytes: &[u8]) -> bool {
+        let Some(hear) = self.radio.hears(link) else {
+            return false;
+        };
+        self.runtime.block_on(hear.send(bytes.to_vec())).is_ok()
+    }
+
+    /// Writes the next bytes for the other phone into `into`, and waits up
+    /// to `wait` for some. One thread at a time for each link.
+    pub fn link_next(&self, link: u64, into: &mut [u8], wait: Duration) -> Pulled {
+        self.radio.next(&self.runtime, link, into, wait)
+    }
+
     fn fissa(&self) -> Result<Arc<Fissa>, AppError> {
         locked(&self.joined)
             .as_ref()
@@ -920,6 +981,7 @@ fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
 
 mod market;
 mod nearby;
+mod radio;
 mod search;
 #[cfg(test)]
 mod tests;
@@ -929,6 +991,7 @@ pub use market::{
     Buy, Contender, DuelComing, DuelView, Duels, Offer, Pending, Shop, SpendView, Tag,
 };
 pub use nearby::Timing;
+pub use radio::{Command, Pulled, RadioEvent};
 
 pub use view::{
     EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Recap, RulesView,

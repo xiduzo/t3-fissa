@@ -226,6 +226,8 @@ pub struct Party {
     /// Each member's standing vote on a track in its current round.
     standing: BTreeMap<(TrackId, VerifyingKey), Vote>,
     earned: BTreeMap<VerifyingKey, i64>,
+    /// The members a host removed.
+    removed: BTreeSet<VerifyingKey>,
 }
 
 /// A member's latest vote on one track in one round.
@@ -263,6 +265,13 @@ impl Party {
     #[must_use]
     pub fn member(&self, key: &VerifyingKey) -> Option<&Member> {
         self.members.iter().find(|member| member.key == *key)
+    }
+
+    /// Whether a host removed this member. A device does not sync with a
+    /// removed member's device: what they write is not heard anyway.
+    #[must_use]
+    pub fn removed(&self, key: &VerifyingKey) -> bool {
+        self.removed.contains(key)
     }
 
     /// How many of their spots a member has used, on their own clock. A
@@ -461,6 +470,7 @@ impl Party {
             info,
             standing,
             earned,
+            removed,
         }
     }
 }

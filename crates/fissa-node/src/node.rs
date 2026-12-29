@@ -14,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fissa_core::{wire, Action, Op, Party};
 use futures_util::StreamExt;
 use p2panda_core::operation::AnyOperation;
+use p2panda_core::OperationError;
 use p2panda_core::{Body, Hash, Operation, SeqNum, SigningKey, Topic, VerifyingKey};
 use p2panda_net::addrs::{NodeInfo, TrustedTransportInfo};
 use p2panda_net::gossip::GossipHandle;
@@ -25,11 +26,13 @@ use p2panda_net::{AddressBook, Discovery, Endpoint, Gossip, LogSync, MdnsDiscove
 use p2panda_store::logs::LogStore;
 use p2panda_store::topics::TopicStore;
 use p2panda_store::{SqliteStore, SqliteStoreBuilder};
-use p2panda_stream::ingest::{ingest_operation, IngestResult, OooBuffer};
+use p2panda_stream::ingest::{ingest_operation, IngestError, IngestResult, OooBuffer};
 use p2panda_sync::protocols::TopicLogSyncEvent;
 use thiserror::Error;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
+
+use crate::link::{Arrived, Limits, Line, Link, Links, Side, Why};
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -59,6 +62,8 @@ pub struct Config {
     /// The file that holds every entry this device has. `None` keeps them
     /// in memory: a party then does not survive a restart of the app.
     pub store: Option<PathBuf>,
+    /// How many links a party keeps, and how patient it is with one.
+    pub links: Limits,
 }
 
 /// A device and its connections. Keep it for as long as the app runs:
@@ -70,6 +75,7 @@ pub struct Node {
     sync: LogSync<SqliteStore, Topic, ()>,
     /// The UDP port the device listens on over IPv4.
     port: Option<u16>,
+    links: Limits,
     // Held only to keep them running.
     _endpoint: Endpoint,
     _mdns: Option<MdnsDiscovery>,
@@ -143,6 +149,7 @@ impl Node {
             address_book,
             sync,
             port,
+            links: config.links,
             _endpoint: endpoint,
             _mdns: mdns,
             _discovery: discovery,
@@ -268,63 +275,204 @@ impl Node {
         let (state, head) = self.stored(&topic).await?;
         let handle = self.sync.stream(topic, true).await.map_err(network)?;
         let mut events = handle.subscribe().await.map_err(network)?;
-        let state = Arc::new(Mutex::new(state));
         let (changed, _) = watch::channel(0);
-
-        let receiver = tokio::spawn({
-            let store = self.store.clone();
-            let state = Arc::clone(&state);
-            let changed = changed.clone();
-            async move {
-                // Entries can arrive ahead of the ones before them. They wait
-                // here until their log has no gap.
-                let early = OooBuffer::new();
-                while let Some(event) = events.next().await {
-                    // An error means this subscriber fell behind and events
-                    // were dropped. The next sync session brings them again.
-                    let Ok(event) = event else { continue };
-                    let TopicLogSyncEvent::OperationReceived { operation, .. } = event.event else {
-                        continue;
-                    };
-                    // Too large to be an action: not stored, not passed on.
-                    if operation
-                        .body
-                        .as_ref()
-                        .is_some_and(|body| body.as_bytes().len() > wire::MAX_BODY)
-                    {
-                        continue;
-                    }
-                    let arrived =
-                        ingest_operation(&store, Some(&early), &operation, &topic, &topic, false)
-                            .await;
-                    let entries = match arrived {
-                        Ok(IngestResult::Inserted) => vec![*operation],
-                        Ok(IngestResult::Ordered(entries)) => entries,
-                        // A repeat, an entry still waiting for the one before
-                        // it, or one that is not what its author signed.
-                        Ok(_) | Err(_) => continue,
-                    };
-                    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-                    for entry in &entries {
-                        state.take(entry);
-                    }
-                    drop(state);
-                    changed.send_modify(|version| *version += 1);
-                }
-            }
-        });
-
-        Ok(Fissa {
+        let (arrived, mut from_links) = mpsc::channel(ARRIVING);
+        let shared = Arc::new(Shared {
             topic,
             key: self.key.clone(),
             store: self.store.clone(),
             owner,
             handle,
-            head: tokio::sync::Mutex::new(head),
-            state,
+            address_book: self.address_book.clone(),
+            state: Mutex::new(state),
             changed,
+            links: Links::new(self.links),
+            arrived,
+        });
+
+        let receiver = tokio::spawn({
+            let shared = Arc::clone(&shared);
+            async move {
+                // Entries can arrive ahead of the ones before them. They wait
+                // here until their log has no gap. One buffer for the network
+                // and the links: an entry from one can fill a gap for the
+                // other.
+                let early = OooBuffer::new();
+                let mut network = true;
+                loop {
+                    tokio::select! {
+                        event = events.next(), if network => match event {
+                            Some(Ok(event)) => shared.network_said(&early, event).await,
+                            // This subscriber fell behind and events were
+                            // dropped. The next sync session brings the
+                            // entries again.
+                            Some(Err(_)) => shared.links.lost_track_of_the_network(),
+                            None => network = false,
+                        },
+                        Some(arrived) = from_links.recv() => {
+                            shared
+                                .take_in(&early, arrived.operation, Some(arrived.link))
+                                .await;
+                        }
+                    }
+                }
+            }
+        });
+
+        Ok(Fissa {
+            shared,
+            head: tokio::sync::Mutex::new(head),
             receiver,
         })
+    }
+}
+
+/// How many entries from links wait to be stored before the links have to
+/// wait.
+const ARRIVING: usize = 64;
+
+/// What a party's own tasks share: the one that takes entries in, and one
+/// for each link.
+pub(crate) struct Shared {
+    pub(crate) topic: Topic,
+    pub(crate) key: SigningKey,
+    pub(crate) store: SqliteStore,
+    /// The member who started the party, as the invite names them.
+    owner: VerifyingKey,
+    handle: SyncHandle<Operation, TopicLogSyncEvent>,
+    address_book: AddressBook,
+    state: Mutex<State>,
+    pub(crate) changed: watch::Sender<u64>,
+    pub(crate) links: Links,
+    /// Where a link hands over the entries it received.
+    pub(crate) arrived: mpsc::Sender<Arrived>,
+}
+
+impl Shared {
+    /// The party as this device sees it now.
+    pub(crate) fn party(&self) -> Party {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        Party::fold(&self.owner, state.ops.values())
+    }
+
+    /// Says that a member's device has this party, if the network knows
+    /// where that device is. Sync with it then starts on the network too,
+    /// and the link can go. A device the network does not know is left
+    /// alone: the address book takes no word about a stranger.
+    pub(crate) async fn expect(&self, member: VerifyingKey) {
+        if let Ok(Some(_)) = self.address_book.node_info(member).await {
+            let _ = self
+                .address_book
+                .add_topic(member, sync_membership(self.topic))
+                .await;
+        }
+    }
+
+    /// What the network says about one sync session: an entry, or that the
+    /// session with a member runs or is over.
+    async fn network_said(
+        &self,
+        early: &OooBuffer<Topic, ()>,
+        event: p2panda_sync::FromSync<TopicLogSyncEvent>,
+    ) {
+        match event.event {
+            TopicLogSyncEvent::OperationReceived { operation, .. } => {
+                self.links.on_network(event.session_id, event.remote);
+                self.take_in(early, operation, None).await;
+            }
+            TopicLogSyncEvent::SessionFinished { .. } | TopicLogSyncEvent::Failed { .. } => {
+                self.links.off_network(event.session_id);
+            }
+            TopicLogSyncEvent::SessionStarted
+            | TopicLogSyncEvent::SyncStarted { .. }
+            | TopicLogSyncEvent::SyncFinished { .. }
+            | TopicLogSyncEvent::LiveModeStarted => {
+                self.links.on_network(event.session_id, event.remote);
+            }
+        }
+    }
+
+    /// Checks an entry that arrived and stores it. The one way in, for an
+    /// entry from the network (`link` is `None`) and for one from a link:
+    /// both are checked the same, and afterwards nothing tells them apart.
+    ///
+    /// What was stored goes on to everyone else this device reaches: an
+    /// entry from the network to the links, and one from a link to the
+    /// network and to the other links.
+    async fn take_in(
+        &self,
+        early: &OooBuffer<Topic, ()>,
+        operation: Box<Operation>,
+        link: Option<u64>,
+    ) {
+        // Too large to be an action: not stored, not passed on.
+        if operation
+            .body
+            .as_ref()
+            .is_some_and(|body| body.as_bytes().len() > wire::MAX_BODY)
+        {
+            return;
+        }
+        let arrived = ingest_operation(
+            &self.store,
+            Some(early),
+            &operation,
+            &self.topic,
+            &self.topic,
+            false,
+        )
+        .await;
+        let entries = match arrived {
+            Ok(IngestResult::Inserted) => vec![*operation],
+            Ok(IngestResult::Ordered(entries)) => entries,
+            // A repeat, or an entry still waiting for the one before it.
+            Ok(_) => return,
+            Err(error) => {
+                // Not what its author signed. A device only sends what it
+                // stored, and it stores nothing like this: the other end of
+                // the link made it up, or the link changed the bytes.
+                if let (Some(link), true) = (link, forged(&error)) {
+                    self.links.order(link, Why::Broken);
+                }
+                return;
+            }
+        };
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        for entry in &entries {
+            state.take(entry);
+        }
+        drop(state);
+        self.changed.send_modify(|version| *version += 1);
+
+        self.links.push(&entries, link);
+        if link.is_some() {
+            for entry in entries {
+                // As in `Fissa::act`: it is stored, so sync delivers it
+                // later when this fails.
+                let _ = self.handle.publish(entry);
+            }
+        }
+    }
+}
+
+/// Whether an entry was refused for not being what its author signed, as
+/// opposed to not fitting the log this device has.
+///
+/// A fork (two entries at one place in a log) is not a forgery: its author
+/// signed both, and a device that holds the other one would refuse this one
+/// from anyone.
+fn forged(error: &IngestError) -> bool {
+    match error {
+        IngestError::HashMismatch => true,
+        IngestError::InvalidOperation(error) => matches!(
+            error,
+            OperationError::MissingSignature
+                | OperationError::SignatureMismatch
+                | OperationError::PayloadMismatch
+                | OperationError::MissingPayloadHash
+                | OperationError::InconsistentPayloadInfo
+        ),
+        IngestError::StoreError(_) => false,
     }
 }
 
@@ -351,19 +499,13 @@ impl State {
     }
 }
 
-/// One party on this device. Dropping it stops syncing the party.
+/// One party on this device. Dropping it stops syncing the party, and ends
+/// its links.
 pub struct Fissa {
-    topic: Topic,
-    key: SigningKey,
-    store: SqliteStore,
-    /// The member who started the party, as the invite names them.
-    owner: VerifyingKey,
-    handle: SyncHandle<Operation, TopicLogSyncEvent>,
+    shared: Arc<Shared>,
     /// The last entry of this device's own log. Held across a write, so two
     /// actions cannot claim the same position.
     head: tokio::sync::Mutex<Option<(SeqNum, Hash)>>,
-    state: Arc<Mutex<State>>,
-    changed: watch::Sender<u64>,
     receiver: JoinHandle<()>,
 }
 
@@ -375,55 +517,131 @@ impl Fissa {
     ///
     /// When the entry cannot be written or stored.
     pub async fn act(&self, action: Action) -> Result<Op, Error> {
+        let shared = &self.shared;
         let mut head = self.head.lock().await;
-        let entry = wire::write(&self.key, *head, now(), action)
+        let entry = wire::write(&shared.key, *head, now(), action)
             .map_err(|error| Error::Write(error.to_string()))?;
-        ingest_operation(&self.store, None, &entry, &self.topic, &self.topic, false)
-            .await
-            .map_err(|error| Error::Store(error.to_string()))?;
+        ingest_operation(
+            &shared.store,
+            None,
+            &entry,
+            &shared.topic,
+            &shared.topic,
+            false,
+        )
+        .await
+        .map_err(|error| Error::Store(error.to_string()))?;
         *head = Some((entry.header.seq_num, entry.hash));
         drop(head);
 
         let body = entry.body.as_ref().map(Body::as_bytes);
         let op = wire::read(&entry.header.encode(), body)
             .map_err(|error| Error::Write(error.to_string()))?;
-        self.state
+        shared
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .ops
             .insert(op.id, op.clone());
-        self.changed.send_modify(|version| *version += 1);
+        shared.changed.send_modify(|version| *version += 1);
 
-        // Reaches the devices connected right now. It is already stored, so a
-        // failure here costs nothing: sync delivers it later.
-        let _ = self.handle.publish(entry);
+        // Reaches the devices connected right now, on the network and over
+        // links. It is already stored, so a failure here costs nothing:
+        // sync delivers it later.
+        shared.links.push(std::slice::from_ref(&entry), None);
+        let _ = shared.handle.publish(entry);
         Ok(op)
     }
 
     /// The member this device is in the party.
     #[must_use]
     pub fn me(&self) -> VerifyingKey {
-        self.key.verifying_key()
+        self.shared.key.verifying_key()
     }
 
     /// The party as this device sees it now.
     #[must_use]
     pub fn party(&self) -> Party {
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Party::fold(&self.owner, state.ops.values())
+        self.shared.party()
     }
 
     /// Changes whenever the party may have changed. Wait on it instead of
     /// polling.
     #[must_use]
     pub fn changes(&self) -> watch::Receiver<u64> {
-        self.changed.subscribe()
+        self.shared.changed.subscribe()
+    }
+
+    /// Syncs the party with another device over a stream of bytes that
+    /// something else carries: see [`crate::link`]. `side` says which of
+    /// the two devices opened the connection.
+    ///
+    /// Must be called from within the runtime the party was joined on.
+    #[must_use]
+    pub fn link(&self, line: Line, side: Side) -> Link {
+        Links::open(&self.shared, line, side)
+    }
+
+    /// The members at the other end of a link now.
+    #[must_use]
+    pub fn linked(&self) -> Vec<VerifyingKey> {
+        self.shared.links.members()
+    }
+
+    /// Whether the network reaches a member now: a link to them is not
+    /// needed.
+    #[must_use]
+    pub fn on_network(&self, member: &VerifyingKey) -> bool {
+        self.shared.links.reached_for(member).is_some()
+    }
+
+    /// Says a small message to the devices at the other end of a link, who
+    /// pass it on. Like [`Node::gossip`], it is not stored, and a device
+    /// only hears what is said while it listens. `channel` keeps the kinds
+    /// of message apart.
+    pub fn say_on_links(&self, channel: u8, message: &[u8]) {
+        self.shared.links.say(channel, message);
+    }
+
+    /// What the links say from now on: the channel and the message.
+    #[must_use]
+    pub fn heard_on_links(&self) -> broadcast::Receiver<(u8, Vec<u8>)> {
+        self.shared.links.listen()
+    }
+}
+
+#[cfg(test)]
+impl Fissa {
+    /// How many entries of a member this device has in its store.
+    pub(crate) async fn stored_of(&self, member: &VerifyingKey) -> usize {
+        let shared = &self.shared;
+        let logs: BTreeMap<VerifyingKey, Vec<Topic>> =
+            TopicStore::resolve(&shared.store, &shared.topic)
+                .await
+                .expect("the store answers");
+        let mut count = 0;
+        for log_id in logs.get(member).into_iter().flatten() {
+            let mut entries = LogStore::<AnyOperation, _, Topic, _, _>::log_entries(
+                &shared.store,
+                member,
+                log_id,
+                None,
+                None,
+            )
+            .expect("the store answers");
+            while let Some(entry) = entries.next().await {
+                entry.expect("the entry reads");
+                count += 1;
+            }
+        }
+        count
     }
 }
 
 impl Drop for Fissa {
     fn drop(&mut self) {
         self.receiver.abort();
+        self.shared.links.close_all();
     }
 }
 

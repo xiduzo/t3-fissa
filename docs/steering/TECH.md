@@ -24,7 +24,7 @@ There is no server, no database of ours and no account system.
 ```
 apps/native              screens; asks the node for a view, tells it what the member did
   modules/fissa-node     Expo module: Swift and Kotlin shims plus the typed wrapper
-crates/fissa-mobile      the door: one string-in, string-out call (C ABI, JNI)
+crates/fissa-mobile      the door: one string-in, string-out call, and a link's bytes (C ABI, JNI)
 crates/fissa-node        App, sync between devices, the player loop, the Spotify client
 crates/fissa-core        the party model: operations in, one state out, no I/O
 ```
@@ -35,6 +35,8 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
   over signed member logs.
 - [ADR-0003](../adr/0003-the-app-talks-to-the-node-in-strings.md): the app talks to the
   node in strings, and polls.
+- [ADR-0010](../adr/0010-a-links-bytes-cross-the-door-as-bytes.md): the bytes of a
+  link between two phones cross the door as bytes.
 
 ## Rules
 

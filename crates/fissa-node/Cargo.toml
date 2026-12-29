@@ -21,12 +21,15 @@ unwrap_used = "warn"
 
 [dependencies]
 fissa-core = { path = "../fissa-core" }
-futures-util = "0.3.34"
+futures-util = { version = "0.3.34", features = ["sink"] }
 p2panda-core = "=0.8.3"
 p2panda-net = "=0.8.3"
 p2panda-store = { version = "=0.8.3", default-features = false, features = ["sqlite", "macros"] }
 p2panda-stream = { version = "=0.8.3", default-features = false, features = ["ingest"] }
 p2panda-sync = "=0.8.3"
+# The encoding `p2panda-net` writes its sync messages in. A link writes them
+# the same.
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 # `rustls-no-provider`: the client brings its own crypto and trust roots (see
 # `spotify::https`), so it builds for phones with no C toolchain for aws-lc
 # and needs no set-up of the Android certificate verifier.

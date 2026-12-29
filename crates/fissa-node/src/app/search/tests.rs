@@ -6,6 +6,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::app::radio::tests::connected;
 use crate::app::tests::{app, eventually};
 use crate::app::{App, Invite};
 use crate::node::tests::on_this_machine;
@@ -149,6 +150,53 @@ fn a_guest_without_spotify_searches_through_the_host() {
         0,
         "a search adds nothing to the party"
     );
+}
+
+#[test]
+fn a_guest_reached_only_over_a_link_searches_through_the_host() {
+    // Neither device knows where the other is on a network.
+    let (host, guest) = (Arc::new(app().0), Arc::new(app().0));
+    let invite = host.host(None).expect("the party starts");
+    guest.join(&invite).expect("the guest joins");
+    let _air = connected(&guest, &host);
+    for device in [&host, &guest] {
+        eventually(device, "the two see each other", |view| {
+            view.members.len() == 2
+        });
+    }
+    let spotify = spotify();
+    host.sign_in_at(&spotify.1.uri(), "token");
+
+    let found = guest.search("rick").expect("the host answers");
+
+    assert_eq!(found[0].name, "Song for rick");
+    assert_eq!(searched(&spotify), ["rick"], "searched once");
+}
+
+#[test]
+fn an_ask_goes_from_a_link_on_to_the_network_and_its_answer_comes_back() {
+    // The guest reaches the one in the middle over a link, and that one
+    // reaches the host over the network. Only the host has Spotify.
+    let (host, middle) = (app(), app());
+    meet(&host, &middle);
+    let (host, middle) = (host.0, Arc::new(middle.0));
+    let guest = Arc::new(app().0);
+    let invite = host.host(None).expect("the party starts");
+    middle.join(&invite).expect("the middle one joins");
+    guest.join(&invite).expect("the guest joins");
+    let _air = connected(&guest, &middle);
+    for device in [&host, &*middle, &*guest] {
+        eventually(device, "everyone sees everyone", |view| {
+            view.members.len() == 3
+        });
+    }
+    let spotify = spotify();
+    host.sign_in_at(&spotify.1.uri(), "token");
+
+    let found = guest.search("abba").expect("the host answers");
+
+    assert_eq!(found[0].name, "Song for abba");
+    assert_eq!(searched(&spotify), ["abba"], "searched once");
 }
 
 #[test]

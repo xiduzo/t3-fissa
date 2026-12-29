@@ -1,6 +1,5 @@
-use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr, UdpSocket};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use fissa_core::{TrackId, TrackInfo, Vote};
@@ -8,25 +7,33 @@ use fissa_core::{TrackId, TrackInfo, Vote};
 use std::path::PathBuf;
 
 use super::*;
+use crate::link::Limits;
 
 /// A port nothing listens on right now, and that no other test was given.
 ///
-/// The port is free again the moment it is found, so the machine can hand it
-/// to the next test that asks, before the first one has bound it. Two devices
-/// on one port do not start. Tests run side by side, so each port is given
-/// once.
+/// A device binds its port a moment after the port is found. So the port
+/// must not be one that the system gives to a socket that asks for none:
+/// every device opens a few of those, and one of them would now and then
+/// take a port that a test was just given. Then that test's device does not
+/// start. The ports here are below the ones macOS and Linux give out by
+/// themselves, and each is given once.
+///
+/// Two test runs at the same time start at different ports, by their
+/// process id.
 fn free_port() -> u16 {
-    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+    const FIRST: u32 = 15_000;
+    const MANY: u32 = 15_000;
+    static GIVEN: AtomicU32 = AtomicU32::new(0);
+    let start = std::process::id().wrapping_mul(7_919);
     loop {
-        let port = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-            .and_then(|socket| socket.local_addr())
-            .expect("a free port on this machine")
-            .port();
-        let new = GIVEN
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(port);
-        if new {
+        let given = GIVEN.fetch_add(1, Ordering::Relaxed);
+        let port = FIRST + start.wrapping_add(given) % MANY;
+        let port = u16::try_from(port).expect("below 30000");
+        // A device listens on the port over IPv4 or over IPv6, so both
+        // have to be free.
+        let free = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+            && UdpSocket::bind((Ipv6Addr::LOCALHOST, port)).is_ok();
+        if free {
             return port;
         }
     }
@@ -46,6 +53,7 @@ pub(crate) fn on_this_machine() -> (Config, SocketAddr) {
         },
         mdns: false,
         store: None,
+        links: Limits::default(),
     };
     (config, (Ipv4Addr::LOCALHOST, port).into())
 }
@@ -178,6 +186,7 @@ async fn device_on_the_network(network_id: [u8; 32]) -> Node {
         bind: IrohConfig::default(),
         mdns: true,
         store: None,
+        links: Limits::default(),
     };
     Node::start(SigningKey::generate(), config)
         .await
