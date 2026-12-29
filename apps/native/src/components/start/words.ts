@@ -12,17 +12,14 @@ export function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "";
 }
 
-/** The invite in what a member pasted: a link with `invite=`, or the code itself. */
+/** An invite code wherever it sits in a text: in a link, on the join page, alone. */
+export function inviteIn(text: string): string | null {
+  return /fissa1-[0-9a-f]+-[0-9a-f]+/i.exec(text)?.[0] ?? null;
+}
+
+/** The invite in what a member pasted: a link, or the code itself. */
 export function inviteFrom(text: string): string {
-  const found = /[?&]invite=([^&#\s]+)/.exec(text)?.[1];
-  if (found === undefined) {
-    return text.trim();
-  }
-  try {
-    return decodeURIComponent(found);
-  } catch {
-    return found;
-  }
+  return inviteIn(text) ?? text.trim();
 }
 
 /** What a new fissa is called until its host renames it in the room rules. */
@@ -46,7 +43,19 @@ export function peopleHere(count: number): string {
   return count === 1 ? "1 person here" : `${count} people here`;
 }
 
-/** The link that opens the app on the join screen. */
+/**
+ * The web page that opens the app on an invite and shows the store buttons to
+ * someone without it (`apps/site`, the `/j` page). Set when the site is live.
+ */
+export const joinPage = process.env.EXPO_PUBLIC_JOIN_PAGE;
+
+/**
+ * The link to share and to put in the QR code: the join page when there is one,
+ * and until then the link that opens the app itself.
+ */
 export function inviteLink(invite: string): string {
+  if (joinPage !== undefined && joinPage !== "") {
+    return `${joinPage}#${invite}`;
+  }
   return `com.fissa://join?invite=${encodeURIComponent(invite)}`;
 }

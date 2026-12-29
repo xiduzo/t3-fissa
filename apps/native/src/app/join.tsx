@@ -13,10 +13,16 @@ import { Field } from "@/components/start/Field";
 import { goBack, toParty } from "@/components/start/navigate";
 import { SongChoice } from "@/components/start/SongChoice";
 import { type Step, Steps } from "@/components/start/Steps";
-import { inviteFrom, nearbyName, short } from "@/components/start/words";
+import {
+  inviteFrom,
+  inviteIn,
+  nearbyName,
+  short,
+} from "@/components/start/words";
 import { Text, Title } from "@/components/Text";
 import { partyName } from "@/lib/format";
 import { act, look, reason, startNode, useParty } from "@/lib/party";
+import { useScanner } from "@/lib/scan";
 import { radius, space, useColors } from "@/lib/theme";
 
 /** After this long without the room's queue, the screen says what may be wrong. */
@@ -38,10 +44,25 @@ export default function Join() {
 function PasteInvite() {
   const [text, setText] = useState("");
   const invite = inviteFrom(text);
+  const [stranger, setStranger] = useState(false);
+  const open = (found: string) =>
+    router.replace({ pathname: "/join", params: { invite: found } });
   const join = () => {
     if (invite !== "") {
-      router.replace({ pathname: "/join", params: { invite } });
+      open(invite);
     }
+  };
+  const scanner = useScanner((scanned) => {
+    const found = inviteIn(scanned);
+    if (found === null) {
+      setStranger(true);
+    } else {
+      open(found);
+    }
+  });
+  const scan = () => {
+    setStranger(false);
+    scanner.scan().catch(() => undefined);
   };
   return (
     <Screen headed scroll>
@@ -49,12 +70,28 @@ function PasteInvite() {
         <View style={styles.head}>
           <Title>Got an invite?</Title>
           <Text tone="muted">
-            Paste the link or the code that someone in the fissa shared with
-            you.
+            Scan the code on a phone that is in the fissa, or paste the link or
+            the code someone shared with you.
           </Text>
         </View>
+        <Button icon="qr-code" title="Scan a code" onPress={scan} />
+        {stranger && (
+          <Banner
+            body="Ask someone in the fissa to open Invite people and scan the code there."
+            icon="alert-circle"
+            kind="problem"
+            title="That isn't a Fissa invite"
+          />
+        )}
+        {scanner.problem !== null && (
+          <Banner
+            body={scanner.problem}
+            icon="alert-circle"
+            kind="problem"
+            title="No scanner"
+          />
+        )}
         <Field
-          autoFocus
           label="Invite link or code"
           onChangeText={setText}
           onSubmit={join}
@@ -65,6 +102,7 @@ function PasteInvite() {
         <Button
           disabled={invite === ""}
           icon="arrow-right"
+          kind="quiet"
           title="Join"
           onPress={join}
         />

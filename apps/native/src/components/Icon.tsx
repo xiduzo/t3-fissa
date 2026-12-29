@@ -44,6 +44,7 @@ const symbols = {
   plus: { ios: "plus", android: "add" },
   "plus-circle": { ios: "plus.circle", android: "add_circle" },
   power: { ios: "power", android: "power_settings_new" },
+  "qr-code": { ios: "qrcode.viewfinder", android: "qr_code_scanner" },
   radio: { ios: "dot.radiowaves.left.and.right", android: "sensors" },
   "refresh-cw": { ios: "arrow.clockwise", android: "refresh" },
   repeat: { ios: "repeat", android: "repeat" },

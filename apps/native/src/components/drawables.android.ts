@@ -20,6 +20,7 @@ import notifications from "@expo/material-symbols/notifications.xml";
 import openInNew from "@expo/material-symbols/open_in_new.xml";
 import personAdd from "@expo/material-symbols/person_add.xml";
 import personRemove from "@expo/material-symbols/person_remove.xml";
+import qrCodeScanner from "@expo/material-symbols/qr_code_scanner.xml";
 import refresh from "@expo/material-symbols/refresh.xml";
 import search from "@expo/material-symbols/search.xml";
 import sensors from "@expo/material-symbols/sensors.xml";
@@ -48,6 +49,7 @@ export const drawables: Partial<Record<IconName, number>> = {
   moon: bedtime,
   music: musicNote,
   plus: add,
+  "qr-code": qrCodeScanner,
   radio: sensors,
   "refresh-cw": refresh,
   search: search,

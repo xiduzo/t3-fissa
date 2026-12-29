@@ -1,25 +1,30 @@
 import { useState } from "react";
-import { Share, StyleSheet, View } from "react-native";
+import { Share, StyleSheet, useWindowDimensions, View } from "react-native";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
+import { QrCode } from "@/components/QrCode";
 import { Screen } from "@/components/Screen";
 import { Column } from "@/components/start/Column";
 import { CloseButton } from "@/components/CloseButton";
 import { goBack } from "@/components/start/navigate";
-import { inviteLink } from "@/components/start/words";
+import { inviteLink, joinPage } from "@/components/start/words";
 import { Text, Title } from "@/components/Text";
 import { partyName } from "@/lib/format";
 import { reason, useParty } from "@/lib/party";
-import { space } from "@/lib/theme";
+import { radius, space } from "@/lib/theme";
 
-/** The fissa's invite, as a link to share and a code to paste. */
+/** The widest the QR code is drawn, in points. */
+const CODE_SIZE = 300;
+
+/** The fissa's invite: a QR code to scan, a link to share and a code to paste. */
 export default function InviteScreen() {
   const party = useParty();
   const [problem, setProblem] = useState<string | null>(null);
   const invite = party?.invite ?? null;
+  const { width } = useWindowDimensions();
 
   const close = <CloseButton onPress={goBack} />;
 
@@ -66,9 +71,22 @@ export default function InviteScreen() {
         <View style={styles.head}>
           <Title>Bring people in</Title>
           <Text tone="muted">
-            People on the same Wi-Fi open your link and they're in. Without the
-            link they paste the code under "Have an invite code?" on their home
-            screen.
+            People on the same Wi-Fi scan the code or open your link, and
+            they're in.
+          </Text>
+        </View>
+        <View style={styles.scan}>
+          <View style={styles.paper}>
+            <QrCode
+              label={`QR code to join ${partyName(party)}`}
+              size={Math.min(CODE_SIZE, width - 2 * (space.l + space.m))}
+              value={inviteLink(invite)}
+            />
+          </View>
+          <Text center tone="muted" variant="small">
+            {joinPage === undefined || joinPage === ""
+              ? 'In Fissa, tap "Have an invite code?" and scan this.'
+              : 'Scan it with a phone\'s camera, or in Fissa under "Have an invite code?".'}
           </Text>
         </View>
         <Card gap={space.s}>
@@ -105,4 +123,10 @@ export default function InviteScreen() {
 
 const styles = StyleSheet.create({
   head: { gap: space.s },
+  scan: { alignItems: "center", gap: space.s },
+  paper: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: radius.m,
+    overflow: "hidden",
+  },
 });

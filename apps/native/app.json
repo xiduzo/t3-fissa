@@ -17,6 +17,7 @@
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Fissa finds the other phones at the party on your Wi-Fi.",
         "NSBonjourServices": [
+          "_fissa._udp",
           "_p2pandav12f33c2f8438faa475c3d8f756e961da9._udp"
         ]
       }
@@ -39,7 +40,15 @@
         }
       ],
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Fissa uses the camera to scan a fissa's invite code.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
