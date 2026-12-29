@@ -14,7 +14,7 @@ import { OutOfSpots } from "@/components/party/OutOfSpots";
 import { SongRow, SongRowsLoading } from "@/components/party/SongRow";
 import { SpotifyCard } from "@/components/party/SpotifyCard";
 import { type Asked, useAsked } from "@/components/party/useAsked";
-import { artistsOf, codeOf, needsSpotify, refusal, songs } from "@/components/party/words";
+import { artistsOf, codeOf, needsSpotify, refusal, searchFailure, songs } from "@/components/party/words";
 import { Screen } from "@/components/Screen";
 import { Segmented } from "@/components/Segmented";
 import { Text } from "@/components/Text";
@@ -67,7 +67,9 @@ export default function Add() {
 
   const asked = query.trim();
   const can = party?.signedIn === true && party.invite !== null && !lost;
-  const [found, searchAgain] = useAsked(can && asked !== "" ? asked : null, searchFor, PAUSE_MS);
+  // A member without Spotify searches too: someone in the fissa who has it answers.
+  const canSearch = can || (party?.signedIn === false && party.invite !== null);
+  const [found, searchAgain] = useAsked(canSearch && asked !== "" ? asked : null, searchFor, PAUSE_MS);
   const [suggested, suggestAgain] = useAsked(can ? "room" : null, suggest);
   const [lists, listAgain] = useAsked(can && show === "playlists" ? "mine" : null, listPlaylists);
 
@@ -88,8 +90,9 @@ export default function Add() {
   const queue = party.queue;
   const closed = party.ending !== null;
   const noExplicit = party.rules?.explicit === false;
+  const guest = !party.signedIn;
   const signedOut =
-    lost || [found, suggested, lists].some((each) => each.status === "failed" && needsSpotify(each.error));
+    lost || (!guest && [found, suggested, lists].some((each) => each.status === "failed" && needsSpotify(each.error)));
 
   const wait = <T,>(id: string, action: () => Promise<T>): Promise<T> => {
     setMessage(null);
@@ -191,7 +194,7 @@ export default function Add() {
       </Card>
     );
 
-  if (!party.signedIn || signedOut) {
+  if (signedOut) {
     return (
       <Screen headed scroll tabbed>
         {tally}
@@ -297,7 +300,7 @@ export default function Add() {
   const above = (
     <View style={styles.above}>
       {tally}
-      {asked === "" && <Segmented onChange={setShow} options={shows} value={show} />}
+      {asked === "" && !guest && <Segmented onChange={setShow} options={shows} value={show} />}
       {closed ? (
         <Banner
           body="No new songs tonight. You can still vote."
@@ -343,12 +346,13 @@ export default function Add() {
 
   const tracks = (answer: Asked<fissa.Track[]>, round: boolean, none: { title: string; body: string }, again: () => void) => {
     if (answer.status === "failed") {
+      const why = searchFailure(answer.error, guest);
       return page(
         <EmptyState
           action={{ title: "Try again", onPress: again }}
-          body={refusal(answer.error)}
+          body={why.body}
           icon="cloud-off"
-          title="Spotify didn't come through"
+          title={why.title}
           tone="problem"
         />,
       );
@@ -439,6 +443,45 @@ export default function Add() {
     );
   };
 
+  /** What fills the screen under the search field. */
+  const content = () => {
+    if (asked !== "") {
+      return tracks(
+        found,
+        false,
+        { title: `No songs called "${asked}"`, body: "Check the spelling, or try the artist's name." },
+        searchAgain,
+      );
+    }
+    if (guest) {
+      return page(
+        <View style={styles.guest}>
+          <SpotifyCard
+            onSignedIn={() => {
+              setLost(false);
+              searchAgain();
+              suggestAgain();
+              listAgain();
+            }}
+            signedOut={false}
+          />
+          <Text tone="muted" variant="small">
+            No Spotify? Search for a song above. Someone in the fissa who has Spotify looks it up for you.
+          </Text>
+        </View>,
+      );
+    }
+    if (show === "room") {
+      return tracks(
+        suggested,
+        true,
+        { title: "Nothing to suggest yet", body: "Search for a song, or pick one of your playlists." },
+        suggestAgain,
+      );
+    }
+    return playlists();
+  };
+
   return (
     <Screen headed padded={false} tabbed>
       <Stack.SearchBar
@@ -455,21 +498,7 @@ export default function Add() {
         textColor={color.text}
         tintColor={color.accent}
       />
-      {asked !== ""
-        ? tracks(
-            found,
-            false,
-            { title: `No songs called "${asked}"`, body: "Check the spelling, or try the artist's name." },
-            searchAgain,
-          )
-        : show === "room"
-          ? tracks(
-              suggested,
-              true,
-              { title: "Nothing to suggest yet", body: "Search for a song, or pick one of your playlists." },
-              suggestAgain,
-            )
-          : playlists()}
+      {content()}
     </Screen>
   );
 }
@@ -478,6 +507,7 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   page: { paddingHorizontal: space.l, paddingBottom: space.l },
   above: { gap: space.m, paddingTop: space.s, paddingBottom: space.m },
+  guest: { gap: space.m },
   text: { flex: 1, gap: 2 },
   added: { flexDirection: "row", alignItems: "center" },
   check: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },

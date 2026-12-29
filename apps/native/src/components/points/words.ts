@@ -122,6 +122,8 @@ function whyNot(code: string | null, at: { price?: number; have?: number; againA
       return "That duel is over.";
     case "not-in-the-duel":
       return "That song isn't in this duel.";
+    case "lined-up":
+      return "That song plays next and stays as it is.";
     default:
       return null;
   }
@@ -175,19 +177,23 @@ export function promised(shop: Shop): number {
   return shop.pending.reduce((sum, spend) => sum + spend.price, 0);
 }
 
-/** A mark on a waiting song, as a small label. Two at most: the most telling first. */
-export function marksOf(waiting: Pick<Waiting, "tags" | "boost" | "shieldedUntilMs">): {
-  key: Tag;
+type Mark = {
+  key: Tag | "linedUp";
   label: string;
   icon: IconName;
   /** Bought with points, or about a duel. */
   bought: boolean;
-}[] {
+};
+
+/** A mark on a waiting song, as a small label. Two at most: the most telling first. */
+export function marksOf(waiting: Pick<Waiting, "tags" | "boost" | "shieldedUntilMs" | "linedUp">): Mark[] {
   const order: readonly Tag[] = ["inDuel", "cutTheLine", "duelWinner", "duelCalled", "shielded", "boosted"];
-  return order
+  // The speaker already has this song as its next one, so votes no longer move it.
+  const fixed: Mark[] =
+    waiting.linedUp === true ? [{ key: "linedUp", label: "plays next", icon: "lock", bought: false }] : [];
+  const tagged = order
     .filter((tag) => waiting.tags.includes(tag))
-    .slice(0, 2)
-    .map((tag) => {
+    .map((tag): Mark => {
       switch (tag) {
         case "inDuel":
           return { key: tag, label: "in the duel", icon: "zap", bought: false };
@@ -209,6 +215,7 @@ export function marksOf(waiting: Pick<Waiting, "tags" | "boost" | "shieldedUntil
           return { key: tag, label: `boost +${waiting.boost}`, icon: "trending-up", bought: true };
       }
     });
+  return [...fixed, ...tagged].slice(0, 2);
 }
 
 /** When the next duel comes, for the strip above the queue. */

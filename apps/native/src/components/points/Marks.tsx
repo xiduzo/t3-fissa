@@ -9,7 +9,7 @@ import { marksOf } from "./words";
  * What happened to a waiting song besides its votes: it cut the line, was
  * boosted, is in a duel. Two labels at most. Nothing for a song without any.
  */
-export function Marks({ waiting }: { waiting: Pick<Waiting, "tags" | "boost" | "shieldedUntilMs"> }) {
+export function Marks({ waiting }: { waiting: Pick<Waiting, "tags" | "boost" | "shieldedUntilMs" | "linedUp"> }) {
   const marks = marksOf(waiting);
   if (marks.length === 0) {
     return null;

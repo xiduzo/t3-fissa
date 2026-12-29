@@ -218,6 +218,11 @@ export default function Gallery() {
 
       <Section name="Queue rows">
         <View style={{ gap: 4 }}>
+          <QueueRow
+            addedByName="Ayo"
+            waiting={{ ...waiting("One More Time", "Daft Punk", 7, null), linedUp: true }}
+            onVote={nothing}
+          />
           <QueueRow addedByName="Noor" waiting={waiting("Levitating", "Dua Lipa", 5, "up")} onVote={nothing} />
           <QueueRow
             hint="yours · in about 5 min"

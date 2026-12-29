@@ -8,14 +8,16 @@ This branch (`rebuild`) is a ground-up rewrite with no server of ours. The phone
 
 Early, but it runs. What exists:
 
-- `crates/fissa-core`: the party model (queue, rounds, player lease, plays, people, the host and hand-over, rules, endings, points, spends and duels), the player's decisions and the signed wire format, with tests. Builds for WebAssembly.
-- `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, storage that survives a restart, and the `App` the screens talk to.
+- `crates/fissa-core`: the party model (queue, rounds, player lease, plays, people, the host and hand-over, rules, endings, points, spends and duels), the player's decisions (among them lining the next track up in Spotify's own queue before the current one ends) and the signed wire format, with tests. Builds for WebAssembly.
+- `crates/fissa-node`: devices keep one party in sync with no relay and find each other on the local network, a Spotify Web API client, the loop that plays the queue, search through another member for someone without Spotify, storage that survives a restart, and the `App` the screens talk to.
 - `crates/fissa-mobile`: the door from the app into the node, for iOS and Android.
-- `apps/native`: the Expo app, in the new design ([`docs/steering/DESIGN.md`](docs/steering/DESIGN.md)): first launch, home, joining, choosing a speaker, the queue with voting, adding songs, your songs, who's here, room rules, wrapping up and the recap. `/gallery` shows every component.
+- `apps/native/modules/fissa-node`: the Expo module that links the door, and the room finder: it announces the node through Bonjour on iOS and Android's service discovery, because p2panda's own mDNS is silent on a real iPhone (ADR-0009).
+- `apps/native`: the Expo app, in the new design ([`docs/steering/DESIGN.md`](docs/steering/DESIGN.md)): first launch, home, joining by link or by scanning a QR code, choosing a speaker, the queue with voting, adding songs, your songs, who's here, room rules, wrapping up and the recap. `/gallery` shows every component.
+- `apps/site`: the website as static pages for GitHub Pages: what Fissa is, the join page an invite leads to, and the privacy policy.
 
 What has been seen working: the app on an iOS simulator joining a party hosted by a second node on the same Mac, and following its changes live; and on an Android emulator, against a party on the Mac: first launch, joining by link, voting, the people and rules screens as guest and as host, a hand-over, ending the party, the recap and leaving.
 
-Not there yet: nothing has run on a real phone, nobody has signed in to Spotify from the app or played a track on a real account, two phones have not found each other on a real Wi-Fi network, and there is no Bluetooth link.
+Not there yet: nothing has run on a real phone, nobody has signed in to Spotify from the app or played a track on a real account, two phones have not found each other on a real Wi-Fi network, the website is not live, and there is no Bluetooth link.
 
 ## Layout
 
@@ -26,7 +28,8 @@ crates/
   fissa-mobile/  the door for the app: a C ABI for iOS, JNI for Android
 apps/
   native/        the Expo app (phone, tablet, Mac)
-    modules/fissa-node/   the Expo module that links fissa-mobile
+    modules/fissa-node/   the Expo module: links fissa-mobile, finds the room
+  site/          the website (Astro, static, for GitHub Pages)
 docs/
   adr/           decision records (0002 is the rebuild, 0003 the bridge)
   steering/      TECH.md is current; the others still describe version 4
@@ -34,7 +37,9 @@ scripts/
   gates.sh       every check a change has to pass
 ```
 
-Still to come: the Bluetooth link, roles and hand-over, store builds, and `apps/site` (the website, on GitHub Pages).
+Still to come: the Bluetooth link, layouts for a tablet and a large window, a first store build, and the cut-over from version 4.
+
+To put the site live: turn Pages on in the repository's settings with GitHub Actions as the source (it deploys from `main`), then build the app with `EXPO_PUBLIC_JOIN_PAGE` set to the site's `/j` page, so invite links and QR codes lead there.
 
 ## Working on it
 
