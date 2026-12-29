@@ -12,6 +12,11 @@ test("an invite in the fragment is read, with or without the #", () => {
   assert.deepEqual(read(invite), { is: "invite", join: { invite } });
 });
 
+test("an invite of an app with another protocol number is read too", () => {
+  const newer = `fissa2-${topic}-${owner}`;
+  assert.deepEqual(read(`#${newer}`), { is: "invite", join: { invite: newer } });
+});
+
 test("no fragment is no invite", () => {
   assert.deepEqual(read(""), { is: "none" });
   assert.deepEqual(read("#"), { is: "none" });
@@ -21,7 +26,8 @@ test("anything else is a bad invite", () => {
   for (const bad of [
     "#hello",
     "#fissa1",
-    `#fissa2-${topic}-${owner}`,
+    `#fissa-${topic}-${owner}`,
+    `#fissax-${topic}-${owner}`,
     `#fissa1-${topic}`,
     `#fissa1-${topic.slice(2)}-${owner}`,
     `#fissa1-${topic}-${owner}ff`,

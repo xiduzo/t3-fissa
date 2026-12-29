@@ -5,17 +5,18 @@
 //! the answer back into JSON. The app learns about changes by asking for
 //! [`App::version`] and fetching a new [`View`] when the number has moved.
 
+use std::cmp;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use fissa_core::{
     Action, Ending, HostAction, Party, Purchase, Refusal, Rules, TrackId, TrackInfo, Vote,
-    NAME_LENGTH,
+    NAME_LENGTH, PROTOCOL,
 };
 use p2panda_core::{Hash, SigningKey, Topic, VerifyingKey};
 use p2panda_net::iroh_endpoint::IrohConfig;
@@ -38,6 +39,12 @@ pub enum AppError {
     NotSignedIn,
     #[error("that is not a Fissa invite")]
     BadInvite,
+    /// The invite has a higher protocol number than this app.
+    #[error("that party runs a newer Fissa: update the app to join it")]
+    NewerParty,
+    /// The invite has a lower protocol number than this app.
+    #[error("that party runs an older Fissa: its members have to update first")]
+    OlderParty,
     #[error("nothing is playing")]
     NothingPlaying,
     #[error("only the host can do that")]
@@ -88,6 +95,8 @@ impl AppError {
             Self::NotInAParty => "not-in-a-party",
             Self::NotSignedIn => "not-signed-in",
             Self::BadInvite => "bad-invite",
+            Self::NewerParty => "party-is-newer",
+            Self::OlderParty => "party-is-older",
             Self::NothingPlaying => "nothing-playing",
             Self::NotTheHost => "not-the-host",
             Self::NotQueued => "not-queued",
@@ -102,6 +111,7 @@ impl AppError {
             Self::NotInTheDuel => "not-in-the-duel",
             Self::SearchUnanswered => "search-unanswered",
             Self::SearchTooFast => "search-too-fast",
+            Self::Node(node::Error::NotBack) => "not-back-yet",
             Self::Node(_) => "party-failed",
             Self::Spotify(spotify::Error::SignedOut) => "spotify-signed-out",
             Self::Spotify(_) => "spotify-failed",
@@ -111,6 +121,12 @@ impl AppError {
 
 /// What a guest needs to join: which party, and who started it. Shown as a
 /// QR code and sent as a link.
+///
+/// As text it is `fissa`, the protocol number, a dash, and then the party's
+/// topic and its starter's key in hex with a dash between them. Every
+/// protocol writes the first three. What follows belongs to the protocol
+/// the number names, so an app reads the number first and reads on only
+/// when it is its own. An `Invite` is always one of this app's protocol.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invite {
     pub topic: Topic,
@@ -119,18 +135,38 @@ pub struct Invite {
 
 impl fmt::Display for Invite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "fissa1-{}-{}", self.topic.to_hex(), self.owner.to_hex())
+        let (topic, owner) = (self.topic.to_hex(), self.owner.to_hex());
+        write!(f, "fissa{PROTOCOL}-{topic}-{owner}")
     }
 }
 
 impl FromStr for Invite {
     type Err = AppError;
 
+    /// Reads an invite of this app's protocol.
+    ///
+    /// # Errors
+    ///
+    /// [`AppError::NewerParty`] or [`AppError::OlderParty`] for an invite
+    /// with another protocol number, whatever follows the number.
+    /// [`AppError::BadInvite`] for anything else.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let mut parts = text.trim().split('-');
-        let (Some("fissa1"), Some(topic), Some(owner), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
+        let (number, rest) = text
+            .trim()
+            .strip_prefix("fissa")
+            .and_then(|numbered| numbered.split_once('-'))
+            .ok_or(AppError::BadInvite)?;
+        if !number.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err(AppError::BadInvite);
+        }
+        let number: u32 = number.parse().map_err(|_| AppError::BadInvite)?;
+        match number.cmp(&PROTOCOL) {
+            cmp::Ordering::Greater => return Err(AppError::NewerParty),
+            cmp::Ordering::Less => return Err(AppError::OlderParty),
+            cmp::Ordering::Equal => {}
+        }
+        let mut parts = rest.split('-');
+        let (Some(topic), Some(owner), None) = (parts.next(), parts.next(), parts.next()) else {
             return Err(AppError::BadInvite);
         };
         Ok(Self {
@@ -142,8 +178,14 @@ impl FromStr for Invite {
 
 /// Devices only talk to devices with the same network id. This names the
 /// network every released app is on. Changing it cuts new apps off from old
-/// ones, and changes the Bonjour service name in the app's Info.plist.
+/// ones, and changes the Bonjour service name in the app's Info.plist. It
+/// does not follow the protocol number: an app has to hear a party to say
+/// that it cannot join it.
 const NETWORK: &[u8] = b"fissa/1";
+
+/// How long a device keeps a party after the last thing happened in it.
+/// See [`Settings::kept_for`].
+pub const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub struct Settings {
     /// The device's identity, kept by the app in secure storage. `None` on
@@ -159,6 +201,11 @@ pub struct Settings {
     /// How often a party is announced to the network, and how long a device
     /// remembers one it heard.
     pub nearby: Timing,
+    /// How long the device keeps the party it is in after the last thing
+    /// happened in it: the recap of a night that ended, or a party nobody
+    /// ended and everybody went home from. When the app starts later than
+    /// that, the device leaves the party and deletes what it held of it.
+    pub kept_for: Duration,
 }
 
 impl Settings {
@@ -173,6 +220,7 @@ impl Settings {
             mdns: true,
             data: None,
             nearby: Timing::default(),
+            kept_for: KEPT_FOR,
         }
     }
 }
@@ -214,7 +262,9 @@ pub struct App {
     local: Arc<AtomicU64>,
     /// Where the invite of the party this device is in is kept.
     party_file: Option<PathBuf>,
-    profile: Mutex<Option<Profile>>,
+    /// Shared with the task that says hello when a device that joined a
+    /// party again may write.
+    profile: Arc<Mutex<Option<Profile>>>,
     profile_file: Option<PathBuf>,
     /// Where this device hears of parties and announces its own.
     lobby: nearby::Lobby,
@@ -286,22 +336,78 @@ impl App {
             stopped: Arc::default(),
             local,
             party_file,
-            profile: Mutex::new(profile),
+            profile: Arc::new(Mutex::new(profile)),
             profile_file,
             lobby,
             runtime,
         };
         // Back into the party the device was in when the app last ran. A file
-        // that no longer reads as an invite is not worth failing the start for.
+        // that no longer reads as an invite is not worth failing the start
+        // for. Nor is one from before an update that raised the protocol
+        // number: that party is left behind.
         let kept = app
             .party_file
             .as_ref()
             .and_then(|file| std::fs::read_to_string(file).ok())
-            .and_then(|text| text.parse::<Invite>().ok());
-        if let Some(invite) = kept {
-            app.join(&invite)?;
+            .and_then(|text| text.parse::<Invite>().ok())
+            // What a party held does not stay on the device without end.
+            .filter(|invite| !app.outlived(invite, settings.kept_for));
+        // Nor does what is left of a party the device is not in: one from
+        // before an update, or one the app stopped in the middle of leaving.
+        app.forget_all_but(kept.as_ref().map(|invite| invite.topic));
+        // And the bytes of what an earlier run deleted and could not take
+        // out of the files. Best effort, as then.
+        let _ = app.runtime.block_on(app.node.scrub());
+        match kept {
+            Some(invite) => app.join(&invite)?,
+            None => {
+                if let Some(file) = &app.party_file {
+                    let _ = std::fs::remove_file(file);
+                }
+            }
         }
         Ok(app)
+    }
+
+    /// Whether the last thing in a party happened longer ago than `life`,
+    /// by what this device holds of it. Of a party it holds nothing of, the
+    /// day it joined counts.
+    fn outlived(&self, invite: &Invite, life: Duration) -> bool {
+        let now = node::now();
+        let Ok(newest) = self.runtime.block_on(self.node.newest(&invite.topic, now)) else {
+            return false;
+        };
+        let joined = || {
+            let written = std::fs::metadata(self.party_file.as_ref()?)
+                .and_then(|file| file.modified())
+                .ok()?;
+            let since_epoch = written.duration_since(UNIX_EPOCH).ok()?;
+            u64::try_from(since_epoch.as_micros()).ok()
+        };
+        newest
+            .or_else(joined)
+            .is_some_and(|at| u128::from(now.saturating_sub(at)) > life.as_micros())
+    }
+
+    /// Deletes what the device holds of every party but the one it is in.
+    /// Best effort: what stays is tried again at the next start.
+    fn forget_all_but(&self, kept: Option<Topic>) {
+        self.runtime.block_on(async {
+            for topic in self.node.held().await.unwrap_or_default() {
+                if Some(topic) != kept {
+                    let _ = self.node.forget(topic).await;
+                }
+            }
+        });
+    }
+
+    /// Deletes what the device holds of a party it was in until now. Best
+    /// effort: what stays is deleted when the app next starts.
+    fn forget(&self, fissa: &Fissa, topic: Topic) {
+        self.runtime.block_on(async {
+            fissa.close().await;
+            let _ = self.node.forget(topic).await;
+        });
     }
 
     /// The member this device is.
@@ -387,23 +493,29 @@ impl App {
         Ok(invite)
     }
 
-    /// Joins a party, leaving the one this device was in.
+    /// Joins a party, leaving the one this device was in: what the device
+    /// held of that one is deleted, as in [`App::leave`].
     ///
     /// # Errors
     ///
     /// When the party cannot be joined.
     pub fn join(&self, invite: &Invite) -> Result<(), AppError> {
+        let announcer = self.lobby.announcer(&invite.to_string());
         let fissa = self.runtime.block_on(async {
             let fissa = self.node.join(invite.topic, invite.owner).await?;
-            // The invite names one device that has the party. Sync and
-            // search start with it now, not when discovery gets to it. Said
-            // after the join: sync drops a device that turns up before the
-            // topic is set up.
-            if invite.owner != self.me() {
-                self.node.expect_in(invite.owner, invite.topic).await?;
-                self.node
-                    .expect(invite.owner, search::topic(&invite.topic))
-                    .await?;
+            // The invite names one device that has the party: its starter.
+            // The beacon of a party on the list names another: the one that
+            // announced it, which is here now when the starter went home.
+            // Sync and search start with them now, not when discovery gets
+            // to them. Said after the join: sync drops a device that turns
+            // up before the topic is set up.
+            for device in [Some(invite.owner), announcer].into_iter().flatten() {
+                if device != self.me() {
+                    self.node.expect_in(device, invite.topic).await?;
+                    self.node
+                        .expect(device, search::topic(&invite.topic))
+                        .await?;
+                }
             }
             Ok::<_, node::Error>(fissa)
         })?;
@@ -416,7 +528,12 @@ impl App {
             Arc::clone(&self.sign_in),
         ))?;
         let mut joined = locked(&self.joined);
-        self.retire(joined.take());
+        let old = joined.take();
+        let gone = old
+            .as_ref()
+            .filter(|old| old.invite.topic != invite.topic)
+            .map(|old| (Arc::clone(&old.fissa), old.invite.topic));
+        self.retire(old);
         *joined = Some(Joined {
             invite: invite.clone(),
             fissa: Arc::clone(&fissa),
@@ -425,6 +542,9 @@ impl App {
         });
         self.play(joined.as_mut());
         drop(joined);
+        if let Some((fissa, topic)) = gone {
+            self.forget(&fissa, topic);
+        }
         self.radio.work_for(Some(invite.topic));
         self.lobby.announce(&self.runtime, &fissa, invite);
         if let Some(file) = &self.party_file {
@@ -432,33 +552,52 @@ impl App {
             let _ = std::fs::write(file, invite.to_string());
         }
         self.changed();
+        if fissa.waits() {
+            self.hello_when_back(&fissa);
+            return Ok(());
+        }
         self.hello(&fissa)
     }
 
     /// Says hello to the party, unless it already knows this member as they
-    /// are shown now.
+    /// are shown now. A device that does not write yet says it later: see
+    /// [`App::hello_when_back`].
     fn hello(&self, fissa: &Fissa) -> Result<(), AppError> {
-        let profile = locked(&self.profile).clone().unwrap_or(Profile {
-            name: String::new(),
-            image: None,
-        });
-        let known = fissa.party().member(&self.me()).is_some_and(|member| {
-            member.here && member.name == profile.name && member.image == profile.image
-        });
-        if known {
+        if fissa.waits() {
             return Ok(());
         }
-        self.act(
-            fissa,
-            Action::Hello {
-                name: profile.name,
-                image: profile.image,
-            },
-        )
+        match hello_of(fissa, &self.profile) {
+            Some(hello) => self.act(fissa, hello),
+            None => Ok(()),
+        }
     }
 
-    /// Leaves the party. With `keep_tracks` false, the tracks this member
-    /// added leave the queue too.
+    /// Says hello as soon as this device may write. It was in the party
+    /// before and deleted what it held of it, so it waits for its own
+    /// earlier entries first: see [`Fissa::waits`].
+    fn hello_when_back(&self, fissa: &Arc<Fissa>) {
+        let mut back = fissa.back();
+        let fissa = Arc::downgrade(fissa);
+        let profile = Arc::clone(&self.profile);
+        self.runtime.spawn(async move {
+            // An error: the party is gone.
+            if back.wait_for(|back| *back).await.is_err() {
+                return;
+            }
+            let Some(fissa) = fissa.upgrade() else {
+                return;
+            };
+            if let Some(hello) = hello_of(&fissa, &profile) {
+                // Best effort: the next change of the profile says it too.
+                let _ = fissa.act(hello).await;
+            }
+        });
+    }
+
+    /// Leaves the party, and deletes what this device held of it: every
+    /// member's entries, with the tracks, names and pictures in them. With
+    /// `keep_tracks` false, the tracks this member added leave the queue
+    /// too.
     pub fn leave(&self, keep_tracks: bool) {
         let left = locked(&self.joined).take();
         if let Some(left) = &left {
@@ -472,7 +611,13 @@ impl App {
             }
         }
         self.radio.work_for(None);
+        let gone = left
+            .as_ref()
+            .map(|left| (Arc::clone(&left.fissa), left.invite.topic));
         self.retire(left);
+        if let Some((fissa, topic)) = gone {
+            self.forget(&fissa, topic);
+        }
         if let Some(file) = &self.party_file {
             let _ = std::fs::remove_file(file);
         }
@@ -970,6 +1115,22 @@ impl App {
     }
 }
 
+/// The hello a member says to a party, unless the party already knows them
+/// as they are shown now.
+fn hello_of(fissa: &Fissa, profile: &Mutex<Option<Profile>>) -> Option<Action> {
+    let profile = locked(profile).clone().unwrap_or(Profile {
+        name: String::new(),
+        image: None,
+    });
+    let known = fissa.party().member(&fissa.me()).is_some_and(|member| {
+        member.here && member.name == profile.name && member.image == profile.image
+    });
+    (!known).then_some(Action::Hello {
+        name: profile.name,
+        image: profile.image,
+    })
+}
+
 /// Reads a member's id as the app sends it, and checks they said hello.
 fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
     let key: VerifyingKey = id.parse().map_err(|_| AppError::NotAMember)?;
@@ -994,6 +1155,6 @@ pub use nearby::Timing;
 pub use radio::{Command, Pulled, RadioEvent};
 
 pub use view::{
-    EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Recap, RulesView,
-    Shown, SpotsView, View, Waiting, Won,
+    EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Protocol, Recap,
+    RulesView, Shown, SpotsView, View, Waiting, Won,
 };

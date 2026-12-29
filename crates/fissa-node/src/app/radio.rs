@@ -56,8 +56,12 @@ const OPENS_WITHIN: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum RadioEvent {
-    /// Whether Bluetooth can be used now: it is on, and the owner allowed
-    /// it.
+    /// Whether Bluetooth can be used. The native side says `true` when the
+    /// node starts, unless it knows better by then. It has not touched the
+    /// radio at that point: the phone asks its owner for Bluetooth when the
+    /// node first asks for the radio, and not at launch. When the radio
+    /// then is off, refused or not there, `false` follows. `false` also
+    /// comes when the app leaves the screen, and `true` when it is back.
     State { on: bool },
     /// Another phone announces this tag. `device` is whatever the phone's
     /// system calls the other phone: the node only hands it back.
@@ -70,7 +74,8 @@ pub enum RadioEvent {
         device: String,
         dialed: bool,
     },
-    /// The connection is gone.
+    /// The connection is gone. It comes once for every connection that
+    /// was reported open, also when the node ended the link itself.
     Closed { link: u64 },
     /// A connection the node asked for could not be opened.
     Failed { device: String },

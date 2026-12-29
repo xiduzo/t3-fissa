@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::node::tests::{on_this_machine, Folder};
 
+mod forgetting;
+
 /// Beacons fast enough for a test to wait for a party to appear and to be
 /// forgotten.
 pub(super) const QUICK: Timing = Timing {
@@ -20,6 +22,7 @@ pub(super) fn app() -> (App, SocketAddr) {
         mdns: config.mdns,
         data: None,
         nearby: QUICK,
+        kept_for: KEPT_FOR,
     })
     .expect("the app starts");
     (app, address)
@@ -64,10 +67,15 @@ fn an_invite_reads_back_as_it_was_written() {
     let text = invite.to_string();
 
     assert_eq!(text.parse::<Invite>().expect("an invite"), invite);
+    assert!(text.starts_with(&format!("fissa{PROTOCOL}-")), "{text}");
     for wrong in [
         "",
         "fissa1",
-        "fissa2-00-00",
+        "fissa1-00-00",
+        "fissa-00-00",
+        "fissax-00-00",
+        "fissa+1-00-00",
+        "fissa99999999999999999999-00-00",
         &format!("{text}-more"),
         "hello",
     ] {
@@ -76,6 +84,30 @@ fn an_invite_reads_back_as_it_was_written() {
             "{wrong}"
         );
     }
+}
+
+#[test]
+fn an_invite_with_another_protocol_number_says_who_has_to_update() {
+    let invite = Invite {
+        topic: Topic::from([4; 32]),
+        owner: SigningKey::generate().verifying_key(),
+    };
+    let text = invite.to_string();
+    let party = text
+        .strip_prefix(&format!("fissa{PROTOCOL}-"))
+        .expect("an invite starts with the protocol number");
+    let (newer, older) = (PROTOCOL + 1, PROTOCOL - 1);
+
+    let refused = format!("fissa{newer}-{party}").parse::<Invite>();
+    assert!(matches!(refused, Err(AppError::NewerParty)), "{refused:?}");
+    // What follows the number is that protocol's to write.
+    let refused = format!("fissa{newer}-a-shape-this-app-never-saw").parse::<Invite>();
+    assert!(matches!(refused, Err(AppError::NewerParty)), "{refused:?}");
+    let refused = format!(" fissa{older}-{party}").parse::<Invite>();
+    assert!(matches!(refused, Err(AppError::OlderParty)), "{refused:?}");
+
+    assert_eq!(AppError::NewerParty.code(), "party-is-newer");
+    assert_eq!(AppError::OlderParty.code(), "party-is-older");
 }
 
 #[test]
@@ -208,6 +240,7 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
             mdns: config.mdns,
             data: Some(folder.0.clone()),
             nearby: QUICK,
+            kept_for: KEPT_FOR,
         })
         .expect("the app starts")
     };
@@ -233,6 +266,60 @@ fn an_app_that_restarts_is_still_the_same_member_in_the_same_party() {
         None,
         "leaving is remembered too"
     );
+
+    // The app was updated while the device was in a party, and the update
+    // raised the protocol number.
+    let kept = before.invite.expect("the device was in a party");
+    let party = kept
+        .strip_prefix(&format!("fissa{PROTOCOL}-"))
+        .expect("an invite starts with the protocol number");
+    std::fs::write(
+        folder.0.join("party"),
+        format!("fissa{}-{party}", PROTOCOL - 1),
+    )
+    .expect("the folder is there");
+    assert_eq!(
+        start(Some(secret)).view().invite,
+        None,
+        "a party of another protocol is left behind"
+    );
+}
+
+#[test]
+fn an_explicit_track_is_marked_wherever_the_view_shows_it() {
+    let (app, _) = app();
+    app.host(None).expect("the party starts");
+    app.set_rules(Rules {
+        explicit: true,
+        ..Rules::default()
+    })
+    .expect("the host allows explicit tracks");
+    for (id, explicit) in [("first", true), ("a", true), ("b", false)] {
+        app.add(Track {
+            explicit,
+            ..song(id)
+        })
+        .expect("a track is added");
+    }
+    let fissa = app.fissa().expect("the host is in the party");
+    for action in [
+        Action::ClaimPlayer { term: 1 },
+        Action::TrackStarted {
+            track: TrackId("first".to_owned()),
+            term: 1,
+            duration_ms: 180_000,
+            progress_ms: 0,
+        },
+    ] {
+        app.act(&fissa, action).expect("the player writes it");
+    }
+
+    let json = serde_json::to_value(app.view()).expect("a view is JSON");
+
+    assert_eq!(json["nowPlaying"]["track"]["explicit"], true);
+    assert_eq!(json["queue"][0]["track"]["explicit"], true);
+    assert_eq!(json["queue"][1]["track"]["explicit"], false);
+    assert_eq!(json["recap"]["top"][0]["track"]["explicit"], true);
 }
 
 /// A host and a guest in one party, who know where the other is.
@@ -450,6 +537,7 @@ fn a_name_is_kept_across_a_restart() {
             mdns: config.mdns,
             data: Some(folder.0.clone()),
             nearby: QUICK,
+            kept_for: KEPT_FOR,
         })
         .expect("the app starts")
     };

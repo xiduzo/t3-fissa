@@ -24,10 +24,16 @@ const HOPS: u8 = 3;
 /// How many small messages from links wait for a listener that is behind.
 const HEARD: usize = 64;
 
-/// An entry that came over a link, on its way into the store.
-pub(crate) struct Arrived {
-    pub(crate) link: u64,
-    pub(crate) operation: Box<Operation>,
+/// What a link hands to the party.
+pub(crate) enum Arrived {
+    /// An entry that came over the link, on its way into the store.
+    Entry {
+        link: u64,
+        operation: Box<Operation>,
+    },
+    /// The other side has sent every entry it had when the link opened.
+    /// It comes after those entries.
+    Synced,
 }
 
 /// What orders the links between two devices: the key of the device that

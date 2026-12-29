@@ -249,7 +249,20 @@ export interface Nearby {
   name: string;
   hostName: string;
   people: number;
-  nowPlaying: { name: string; artists: string[]; image: string | null } | null;
+  nowPlaying: {
+    name: string;
+    artists: string[];
+    image: string | null;
+    /** Spotify marks the track as explicit. */
+    explicit: boolean;
+  } | null;
+  /**
+   * The party's protocol number against this app's. Only "same" can be
+   * joined: `join` refuses the others.
+   * - "newer": the party runs a newer app. This member has to update.
+   * - "older": the party runs an older app. Its members have to update.
+   */
+  protocol: "same" | "newer" | "older";
 }
 
 /** A track of this member that the party voted out. */
@@ -278,7 +291,10 @@ export interface View {
   signedIn: boolean;
   /** This device may become the player: its owner said so. */
   mayPlay: boolean;
-  /** Parties this device can join without an invite. */
+  /**
+   * Parties this device hears on its network. The ones it can join come
+   * first (see `Nearby.protocol`), and of those the fullest.
+   */
   nearby: Nearby[];
   invite: string | null;
   /** What the host called the party. Empty until they do. */
@@ -339,6 +355,14 @@ export interface Playlist {
  * "bad-invite", "nothing-playing", "not-the-host", "not-queued",
  * "already-queued", "closing", "explicit", "out-of-spots", "not-a-member".
  *
+ * From `join`, for an invite of an app with another protocol number:
+ * "party-is-newer" (this member has to update the app) and "party-is-older"
+ * (the members of that party have to).
+ *
+ * From anything a member does in a party they left and joined again, for the
+ * moment in which the phone gets its own earlier entries back from the others:
+ * "not-back-yet". The same call works a moment later.
+ *
  * From `search` without a sign-in: "search-unanswered", "search-too-fast".
  *
  * From `spend`: "no-track", "not-queued", "not-your-track",
@@ -384,9 +408,30 @@ function unwrap<T>(answer: string): T {
   return read.value as T;
 }
 
+/** How long a call waits for a member who is getting back into a party. */
+const BACK_WITHIN_MS = 8000;
+const BACK_AGAIN_MS = 400;
+
+/**
+ * A member who left a party and joined it again cannot act until the phone
+ * has its own earlier entries back (ADR-0012). That takes a moment, so the
+ * call is tried again here and no screen has to show that refusal. After
+ * eight seconds the refusal goes to the screen as it is.
+ */
 async function call<T>(op: string, request?: object): Promise<T> {
   const sent = request === undefined ? null : JSON.stringify(request);
-  return unwrap<T>(await door().call(op, sent));
+  const until = Date.now() + BACK_WITHIN_MS;
+  for (;;) {
+    try {
+      return unwrap<T>(await door().call(op, sent));
+    } catch (error) {
+      const waiting = error instanceof FissaError && error.code === "not-back-yet";
+      if (!waiting || Date.now() >= until) {
+        throw error;
+      }
+      await new Promise((done) => setTimeout(done, BACK_AGAIN_MS));
+    }
+  }
 }
 
 /** What `start` answers. */
@@ -444,7 +489,14 @@ export function join(invite: string): Promise<null> {
   return call("join", { invite });
 }
 
-/** Leaves the party. With `keepTracks` false, this member's tracks go too. */
+/**
+ * Leaves the party, and deletes what this phone held of it: the songs, the
+ * names and the pictures. The recap goes with it. With `keepTracks` false,
+ * this member's tracks leave the queue too.
+ *
+ * The phone also leaves by itself, when the app starts 30 days or more after
+ * the last thing happened in the party.
+ */
 export function leave(keepTracks = true): Promise<null> {
   return call("leave", { keepTracks });
 }

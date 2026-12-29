@@ -19,7 +19,8 @@ _Avoid_: User, participant.
 
 **Operation**:
 One signed fact in its author's own append-only log: a track added, a vote cast, a
-track started. Operations are never edited or deleted.
+track started. Operations are never edited, and never deleted one by one: a device
+**forgets** a whole Fissa or nothing.
 _Avoid_: Event, message, command.
 
 **Party**:
@@ -42,6 +43,15 @@ A member who is not the host.
 A member saying they are here, and how to show them (name, picture). A member is
 **here** from their hello until they **leave**. Leaving can take their tracks along.
 
+**Forget**:
+A device deleting everything it holds of a Fissa: every member's log, its own too.
+It happens when the member leaves, and at a start of the app when nothing happened
+in the Fissa for 30 days. Each device forgets by itself: the others keep what they
+hold. A device that joins the same Fissa again writes nothing until its own log is
+back from the others (see
+[ADR-0012](docs/adr/0012-a-device-deletes-what-a-party-held.md)).
+_Avoid_: Archive, expire, clear.
+
 **Rules**:
 What the host decides for everyone: the Fissa's name, how many **spots** a member has
 per hour, the score at which a waiting track is dropped, whether there are duels, and
@@ -54,20 +64,32 @@ off.
 
 **Invite**:
 What a guest needs to join: which Fissa, and who owns it. A short text, shown as a
-code and shared as a link. It is not a secret beyond that: whoever has it can join.
+code and shared as a link. It starts with the **protocol number** of the app that
+wrote it. It is not a secret beyond that: whoever has it can join.
 _Avoid_: PIN, room code.
+
+**Protocol number**:
+One number per version of the app that says which apps can be at one party: those
+with the same number. It goes up when an older app could no longer take part. A
+device that meets a party with another number does not join, and says who has to
+update: the member (the party is **newer**) or the party's members (it is **older**)
+(see [ADR-0011](docs/adr/0011-a-protocol-number-says-which-apps-can-be-at-one-party.md)).
+_Avoid_: App version (several versions share one number), ABI version (that is
+between the screens and the node).
 
 **Beacon**:
 What a member's device says to the local network about its party every few seconds:
-the invite, the party's name, the host's name, how many members are here and what is
-playing. One member announces a party at a time: the host, or a guest when the host
-has gone quiet. Nobody signs a beacon, so it is a hint and not a fact (see
+the invite, the party's name, the host's name, how many members are here, what is
+playing and which device says it. One member announces a party at a time: the host,
+or a guest when the host has gone quiet. Nobody signs a beacon, so it is a hint and
+not a fact (see
 [ADR-0005](docs/adr/0005-parties-are-found-by-unsigned-beacons.md)).
 _Avoid_: Advertisement, broadcast, ping.
 
 **Nearby**:
 The parties a device hears beacons of and is not in. A party leaves the list when a
-beacon says it is over, or when none came for a while.
+beacon says it is over, or when none came for a while. A party with another protocol
+number is listed too, after the ones the device can join.
 _Avoid_: Discovery, lobby (the lobby is the channel the beacons travel on).
 
 **Ask**:
@@ -229,5 +251,14 @@ with no winner are passed over.
   members are here: a device cannot tell how far away a party is.
 - **Anyone on the network can join a party that is nearby.** The beacon carries the
   invite. A party that should stay private has no way to say so yet.
+- **A party has the protocol number of the app that started it**, and every member
+  has the same one. A member whose app updates to another number during the party is
+  out of it.
+- **Leaving is not being forgotten by the others.** A leave deletes the Fissa from
+  the member's own device. What they wrote, their name and picture included, stays
+  on the other devices until each of those forgets the Fissa.
+- **A Fissa has no end date, and a device still gives it one.** A Fissa that nobody
+  ended and that stays quiet for 30 days is forgotten by every device at its next
+  start, and its invite then leads nowhere.
 - **"Room"** is what the screens call a Fissa ("Room rules", "fits the room"). The
   code and these docs say Fissa.

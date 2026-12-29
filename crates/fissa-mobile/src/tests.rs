@@ -301,6 +301,10 @@ fn a_party_through_the_door() {
     assert_eq!(view["me"], me);
     assert_eq!(view["invite"], invite);
     assert_eq!(view["queue"][0]["track"]["name"], "Never Gonna Give You Up");
+    assert_eq!(
+        view["queue"][0]["track"]["explicit"], false,
+        "a track the app sent without the flag is not explicit"
+    );
     assert_eq!(view["queue"][0]["myVote"], "up");
     assert_eq!(view["queue"][0]["score"], 1);
     assert_eq!(view["queue"][0]["linedUp"], false);
@@ -356,6 +360,18 @@ fn a_party_through_the_door() {
         answer("join", Some(json!({ "invite": "hello" })))["code"],
         "bad-invite"
     );
+    // A party of an app with another protocol number: the node says who has
+    // to update, and the device stays where it is.
+    let of = |protocol: u32| json!({ "invite": format!("fissa{protocol}-what-that-app-writes") });
+    assert_eq!(
+        answer("join", Some(of(fissa_core::PROTOCOL + 1)))["code"],
+        "party-is-newer"
+    );
+    assert_eq!(
+        answer("join", Some(of(fissa_core::PROTOCOL - 1)))["code"],
+        "party-is-older"
+    );
+    assert_eq!(answer("view", None)["value"]["invite"], invite);
 
     the_radio_through_the_door(&invite);
 

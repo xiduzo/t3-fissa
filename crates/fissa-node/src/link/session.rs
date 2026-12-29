@@ -359,7 +359,7 @@ async fn talk(
     // What the sync took in before it stopped.
     while let Ok(event) = events.try_recv() {
         if let TopicLogSyncEvent::OperationReceived { operation, .. } = event {
-            let _ = home.arrived.try_send(Arrived {
+            let _ = home.arrived.try_send(Arrived::Entry {
                 link: id,
                 operation,
             });
@@ -410,16 +410,19 @@ async fn hear(
 
 /// Hands every entry the sync received to the party, where it is checked
 /// and stored like one from the network. Waits while the party is behind.
+/// The party is also told when the other side has sent all it had.
 async fn pass(home: &Shared, id: u64, events: &mut mpsc::Receiver<TopicLogSyncEvent>) -> Ended {
     while let Some(event) = events.recv().await {
-        if let TopicLogSyncEvent::OperationReceived { operation, .. } = event {
-            let arrived = Arrived {
+        let arrived = match event {
+            TopicLogSyncEvent::OperationReceived { operation, .. } => Arrived::Entry {
                 link: id,
                 operation,
-            };
-            if home.arrived.send(arrived).await.is_err() {
-                return Ended::ours(Why::Closed);
-            }
+            },
+            TopicLogSyncEvent::SyncFinished { .. } => Arrived::Synced,
+            _ => continue,
+        };
+        if home.arrived.send(arrived).await.is_err() {
+            return Ended::ours(Why::Closed);
         }
     }
     // The sync is done and dropped its end. It says how it ended itself.

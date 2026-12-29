@@ -1,14 +1,15 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use fissa_core::{Action, Ending, TrackId};
+use fissa_core::{Action, Ending, Rules, TrackId, PROTOCOL};
 use p2panda_core::SigningKey;
 use p2panda_net::iroh_endpoint::IrohConfig;
 
 use super::*;
 use crate::app::tests::{app, eventually, song, QUICK};
-use crate::app::Settings;
+use crate::app::{Settings, KEPT_FOR};
 use crate::node::tests::{device, on_this_machine};
+use crate::spotify::Track;
 
 /// Beacons at a test's pace, but a memory so long that a party only leaves
 /// the list when a device says it is over.
@@ -26,6 +27,7 @@ fn app_with(nearby: Timing) -> (App, SocketAddr) {
         mdns: config.mdns,
         data: None,
         nearby,
+        kept_for: KEPT_FOR,
     })
     .expect("the app starts");
     (app, address)
@@ -291,6 +293,7 @@ fn two_devices_on_one_network_need_no_address_to_hear_of_a_party() {
             mdns: true,
             data: None,
             nearby: QUICK,
+            kept_for: KEPT_FOR,
         })
         .expect("the app starts")
     };
@@ -319,8 +322,8 @@ fn invite(number: u8) -> String {
     .to_string()
 }
 
-fn said(invite: String) -> Nearby {
-    Nearby {
+fn said(invite: String) -> Said {
+    Said {
         invite,
         name: "A party".to_owned(),
         host_name: "Someone".to_owned(),
@@ -329,15 +332,26 @@ fn said(invite: String) -> Nearby {
     }
 }
 
-fn here(nearby: Nearby) -> Vec<u8> {
-    serde_json::to_vec(&Beacon::here(nearby)).expect("a beacon is JSON")
+/// The device that says the beacons a test makes up.
+fn sender() -> VerifyingKey {
+    SigningKey::from_bytes(&[7; 32]).verifying_key()
+}
+
+fn here(said: Said) -> Vec<u8> {
+    serde_json::to_vec(&Beacon::here(said, &sender())).expect("a beacon is JSON")
+}
+
+/// The invite of a party with another protocol number, as far as this app
+/// reads it: the number, and something after it.
+fn invite_of(protocol: u32) -> String {
+    format!("fissa{protocol}-whatever-that-protocol-writes")
 }
 
 #[test]
 fn a_beacon_always_fits_in_one_message() {
     // Every character at its longest in JSON: six bytes.
     let long = |length: usize| "\u{1}".repeat(length);
-    let party = fitted(Nearby {
+    let party = fitted(Said {
         name: long(1_000),
         host_name: long(1_000),
         now_playing: Some(NearbyTrack {
@@ -347,6 +361,7 @@ fn a_beacon_always_fits_in_one_message() {
                 "{COVERS}{}",
                 "a".repeat(COVER_LENGTH - COVERS.len())
             )),
+            explicit: true,
         }),
         ..said(invite(1))
     });
@@ -355,7 +370,9 @@ fn a_beacon_always_fits_in_one_message() {
     assert_eq!(track.artists.len(), MOST_ARTISTS);
     assert!(track.image.is_some());
 
-    let bytes = Beacon::here(party.clone()).bytes().expect("it is sent");
+    let bytes = Beacon::here(party.clone(), &sender())
+        .bytes()
+        .expect("it is sent");
 
     assert!(bytes.len() <= DEFAULT_MAX_MESSAGE_SIZE);
     let Ok(Beacon::Here { party: sent, .. }) = serde_json::from_slice(&bytes) else {
@@ -364,14 +381,16 @@ fn a_beacon_always_fits_in_one_message() {
     assert_eq!(sent.now_playing, None, "too long with its track");
     assert_eq!(
         sent,
-        Nearby {
+        Said {
             now_playing: None,
             ..party
         }
     );
 
     let usual = said(invite(1));
-    let bytes = Beacon::here(usual.clone()).bytes().expect("it is sent");
+    let bytes = Beacon::here(usual.clone(), &sender())
+        .bytes()
+        .expect("it is sent");
     assert!(matches!(
         serde_json::from_slice(&bytes),
         Ok(Beacon::Here { party, .. }) if party == usual
@@ -409,15 +428,16 @@ async fn a_beacon_is_believed_only_as_far_as_a_screen_can_show_it() {
         name: long.clone(),
         artists: vec![long.clone(); 50],
         image: Some(image.to_owned()),
+        explicit: false,
     };
 
-    lobby.shared.hear(&here(Nearby {
+    lobby.shared.hear(&here(Said {
         name: long.clone(),
         host_name: long.clone(),
         now_playing: Some(cover("https://evil.example/track.png")),
         ..said(invite(1))
     }));
-    lobby.shared.hear(&here(Nearby {
+    lobby.shared.hear(&here(Said {
         now_playing: Some(cover("https://i.scdn.co/image/abc")),
         ..said(invite(2))
     }));
@@ -443,7 +463,7 @@ async fn the_list_has_a_fixed_size_and_the_fullest_party_comes_first() {
     let (_node, lobby, changed) = lobby().await;
 
     for number in 1..=100 {
-        lobby.shared.hear(&here(Nearby {
+        lobby.shared.hear(&here(Said {
             people: u32::from(number),
             ..said(invite(number))
         }));
@@ -455,7 +475,7 @@ async fn the_list_has_a_fixed_size_and_the_fullest_party_comes_first() {
     assert_eq!(lobby.list(Some(&invite(32))).len(), MOST_PARTIES - 1);
 
     let before = changed.load(Ordering::Relaxed);
-    lobby.shared.hear(&here(Nearby {
+    lobby.shared.hear(&here(Said {
         people: 32,
         ..said(invite(32))
     }));
@@ -468,4 +488,233 @@ async fn the_list_has_a_fixed_size_and_the_fullest_party_comes_first() {
     lobby.shared.hear(&over);
     assert_eq!(lobby.list(None).len(), MOST_PARTIES - 1);
     assert!(changed.load(Ordering::Relaxed) > before);
+}
+
+/// The starter of a party went home and the party goes on. The invite names
+/// the starter, so a device that joins from the list has to reach another
+/// member.
+#[test]
+fn a_party_whose_starter_went_home_is_joined_without_waiting_for_them() {
+    let (host, guest, late) = (app(), app(), app());
+    meet(&host, &guest);
+    let invite = kitchen(&host.0);
+    guest.0.join(&invite).expect("the guest joins");
+    eventually(&guest.0, "the guest is in the party", |view| {
+        view.members.len() == 2 && view.queue.len() == 1
+    });
+    // The late one's room finder saw the starter before it left, and others
+    // who left since.
+    late.0
+        .know(host.0.me(), [host.1])
+        .expect("the address is known");
+    drop(host);
+    for _ in 0..8 {
+        let gone = app();
+        for stays in [&guest, &late] {
+            stays
+                .0
+                .know(gone.0.me(), [gone.1])
+                .expect("the address is known");
+        }
+        drop(gone);
+    }
+    std::thread::sleep(Duration::from_secs(4));
+
+    meet(&guest, &late);
+    let view = eventually(&late.0, "the late one hears of the party", sees_the_kitchen);
+    let read: Invite = view.nearby[0].invite.parse().expect("an invite");
+    late.0.join(&read).expect("the late one joins");
+    let joined = Instant::now();
+    eventually(&late.0, "the late one has the queue", |view| {
+        view.queue.len() == 1
+    });
+
+    let waited = joined.elapsed();
+    assert!(
+        waited < Duration::from_secs(5),
+        "joining took {waited:?} with the starter gone"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_beacon_carries_the_protocol_number_and_who_said_it() {
+    let (_node, lobby, _) = lobby().await;
+    let party = Said {
+        now_playing: Some(NearbyTrack {
+            name: "Song".to_owned(),
+            artists: vec!["Someone".to_owned()],
+            image: None,
+            explicit: true,
+        }),
+        ..said(invite(1))
+    };
+
+    let bytes = Beacon::here(party, &sender()).bytes().expect("it is sent");
+    lobby.shared.hear(&bytes);
+
+    let sent: serde_json::Value = serde_json::from_slice(&bytes).expect("a beacon is JSON");
+    let number = format!("fissa{PROTOCOL}-");
+    assert!(
+        sent["party"]["invite"]
+            .as_str()
+            .is_some_and(|invite| invite.starts_with(&number)),
+        "{sent}"
+    );
+    assert_eq!(sent["from"], sender().to_hex());
+    let list = lobby.list(None);
+    let [heard] = list.as_slice() else {
+        panic!("one party: {list:?}");
+    };
+    assert_eq!(heard.protocol, Protocol::Same);
+    assert_eq!(heard.invite, invite(1));
+    assert!(heard
+        .now_playing
+        .as_ref()
+        .is_some_and(|track| track.explicit));
+    assert_eq!(lobby.announcer(&invite(1)), Some(sender()));
+    assert_eq!(lobby.announcer(&invite(2)), None, "nobody announced it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_beacon_says_as_little_as_an_invite_and_is_still_heard() {
+    let (_node, lobby, _) = lobby().await;
+    // A track from before a beacon said whether it is explicit, and a field
+    // that a later app added.
+    let beacon = serde_json::json!({
+        "say": "here",
+        "at": 1,
+        "mood": "loud",
+        "party": {
+            "invite": invite(1),
+            "nowPlaying": { "name": "Song", "artists": [], "image": null },
+        },
+    });
+
+    lobby.shared.hear(beacon.to_string().as_bytes());
+
+    let list = lobby.list(None);
+    let [heard] = list.as_slice() else {
+        panic!("one party: {list:?}");
+    };
+    assert_eq!((heard.name.as_str(), heard.people), ("", 0));
+    let track = heard.now_playing.as_ref().expect("a track");
+    assert!(!track.explicit, "not explicit unless the beacon says so");
+    assert_eq!(lobby.announcer(&invite(1)), None, "it named no sender");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_party_with_another_protocol_number_is_listed_and_says_who_has_to_update() {
+    let (_node, lobby, _) = lobby().await;
+    let (newer, older) = (invite_of(PROTOCOL + 1), invite_of(PROTOCOL - 1));
+
+    lobby.shared.hear(&here(Said {
+        people: 1,
+        ..said(invite(1))
+    }));
+    // As a later protocol may say it: with only the invite.
+    let bare = serde_json::json!({ "say": "here", "at": 1, "party": { "invite": newer } });
+    lobby.shared.hear(bare.to_string().as_bytes());
+    lobby.shared.hear(&here(Said {
+        people: 9,
+        ..said(format!("  {older} "))
+    }));
+    lobby
+        .shared
+        .hear(&here(said(format!("{newer}{}", "x".repeat(INVITE_LENGTH)))));
+
+    let list = lobby.list(None);
+    let shown: Vec<(&str, Protocol)> = list
+        .iter()
+        .map(|party| (party.invite.as_str(), party.protocol))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (invite(1).as_str(), Protocol::Same),
+            (older.as_str(), Protocol::Older),
+            (newer.as_str(), Protocol::Newer),
+        ],
+        "the party that can be joined comes first, then the fullest"
+    );
+    assert!(matches!(newer.parse::<Invite>(), Err(AppError::NewerParty)));
+    assert!(matches!(older.parse::<Invite>(), Err(AppError::OlderParty)));
+
+    let over = Beacon::over(&older).bytes().expect("it is sent");
+    lobby.shared.hear(&over);
+    assert_eq!(lobby.list(None).len(), 2, "it can still say it is over");
+}
+
+#[test]
+fn the_app_shows_a_party_it_cannot_join_and_the_node_refuses_to_join_it() {
+    let (app, _) = app();
+    let newer = invite_of(PROTOCOL + 1);
+
+    app.lobby.shared.hear(&here(said(newer.clone())));
+
+    let view = serde_json::to_value(app.view()).expect("a view is JSON");
+    assert_eq!(view["nearby"][0]["invite"], newer);
+    assert_eq!(view["nearby"][0]["protocol"], "newer");
+    let refused = newer.parse::<Invite>().expect_err("not this protocol");
+    assert_eq!(refused.code(), "party-is-newer");
+    let refused = invite_of(PROTOCOL - 1)
+        .parse::<Invite>()
+        .expect_err("not this protocol");
+    assert_eq!(refused.code(), "party-is-older");
+    assert_eq!(app.view().invite, None);
+}
+
+/// Every version of the app has to hear every other one, or none could say
+/// who has to update. When this fails, the lobby moved: apps from before
+/// the change no longer see parties of apps from after it, nor the other
+/// way round.
+#[test]
+fn the_lobby_is_the_same_for_every_protocol_number() {
+    let network_id = Settings::for_the_app(None).network_id;
+
+    assert_eq!(
+        topic(&network_id).to_hex(),
+        "2861d1aa1c5d3b5f48d10b9ed4e14c583c01cef65d3e95ccbfaaf55bececd28a"
+    );
+}
+
+#[test]
+fn a_beacon_says_that_the_track_that_plays_is_explicit() {
+    let (host, guest) = (app(), app());
+    meet(&host, &guest);
+    host.0.host(Some("Late")).expect("the party starts");
+    host.0
+        .set_rules(Rules {
+            name: "Late".to_owned(),
+            explicit: true,
+            ..Rules::default()
+        })
+        .expect("the host allows explicit tracks");
+    host.0
+        .add(Track {
+            explicit: true,
+            ..song("a")
+        })
+        .expect("a track is added");
+    let fissa = host.0.fissa().expect("the host is in the party");
+    for action in [
+        Action::ClaimPlayer { term: 1 },
+        Action::TrackStarted {
+            track: TrackId("a".to_owned()),
+            term: 1,
+            duration_ms: 180_000,
+            progress_ms: 0,
+        },
+    ] {
+        host.0.act(&fissa, action).expect("the player writes it");
+    }
+
+    let view = eventually(&guest.0, "the guest hears what plays", |view| {
+        view.nearby
+            .first()
+            .is_some_and(|party| party.now_playing.is_some())
+    });
+
+    let json = serde_json::to_value(&view).expect("a view is JSON");
+    assert_eq!(json["nearby"][0]["nowPlaying"]["explicit"], true);
+    assert_eq!(json["nearby"][0]["protocol"], "same");
 }

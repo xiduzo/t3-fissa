@@ -1102,3 +1102,51 @@ async fn a_small_message_goes_no_further_than_a_few_devices() {
     row[4].1.say_on_links(1, b"near");
     assert_eq!(next(&mut hear[5]).await, (1, b"near".to_vec()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_deleted_a_party_and_has_only_a_link_goes_on_with_its_log() {
+    let (host_node, at_host, topic) = host(51).await;
+    adds(&at_host, 1, "of the host").await;
+    let (guest_node, at_guest) = guest(topic, &host_node).await;
+    let mut linked = link(&at_guest, &at_host);
+    linked.up(&guest_node, &host_node).await;
+    adds(&at_guest, 2, "reached the host").await;
+    stores(
+        &at_host,
+        &guest_node,
+        2,
+        "the host has what the guest added",
+    )
+    .await;
+    // The guest walks out of reach, adds one more track, and leaves.
+    linked.air.cut();
+    linked.over().await;
+    adds(&at_guest, 1, "stayed with the guest").await;
+    at_guest.close().await;
+    drop(at_guest);
+    guest_node
+        .forget(topic)
+        .await
+        .expect("the party is deleted");
+
+    let again = guest_node
+        .join(topic, host_node.id())
+        .await
+        .expect("the guest joins again");
+    assert!(again.waits());
+    let mut linked = link(&again, &at_host);
+    linked.up(&guest_node, &host_node).await;
+
+    // Its last entry is on no device. The link says when the host has sent
+    // all it had, and a little later the guest goes on from what came back.
+    let mut back = again.back();
+    timeout(PATIENCE, back.wait_for(|back| *back))
+        .await
+        .expect("the guest writes again")
+        .expect("the party is open");
+    assert_eq!(again.stored_of(&guest_node.id()).await, 2);
+    let next = again.act(add("new")).await.expect("the track is added");
+    assert_eq!(next.seq, 2, "in the place of the entry that is lost");
+    catches_up(&at_host, &again, "the host takes the new entry").await;
+    assert_eq!(at_host.stored_of(&guest_node.id()).await, 3, "no fork");
+}

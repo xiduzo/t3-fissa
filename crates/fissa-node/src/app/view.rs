@@ -215,7 +215,7 @@ pub struct Recap {
 }
 
 /// A party on the same network that this device is not in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Nearby {
     pub invite: String,
@@ -224,14 +224,33 @@ pub struct Nearby {
     /// How many members are there.
     pub people: u32,
     pub now_playing: Option<NearbyTrack>,
+    /// Whether this device can join it. Only a party with the same
+    /// protocol number can be joined.
+    pub protocol: Protocol,
 }
 
+/// A party's protocol number, set against this device's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Protocol {
+    /// This device can join.
+    Same,
+    /// The party runs a newer app: this device has to update to join.
+    Newer,
+    /// The party runs an older app: its members have to update first.
+    Older,
+}
+
+/// The track a party nearby plays, as its beacon says it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NearbyTrack {
     pub name: String,
     pub artists: Vec<String>,
     pub image: Option<String>,
+    /// Spotify marks the track as explicit.
+    #[serde(default)]
+    pub explicit: bool,
 }
 
 /// Everything a screen shows.
@@ -249,8 +268,8 @@ pub struct View {
     pub signed_in: bool,
     /// This device may become the player: its owner said so.
     pub may_play: bool,
-    /// The parties this device can join without an invite, the fullest
-    /// first.
+    /// The parties this device hears on its network. The ones it can join
+    /// come first, and of those the fullest.
     pub nearby: Vec<Nearby>,
     /// `None` when this device is not in a party. The rest is then empty.
     pub invite: Option<String>,

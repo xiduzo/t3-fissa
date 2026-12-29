@@ -5,9 +5,11 @@
 
 /**
  * An invite as the app writes it (`Invite` in crates/fissa-node): the word
- * `fissa1`, the party's topic and the starter's key, each 32 bytes in hex.
+ * `fissa` with the app's protocol number, the party's topic and the starter's
+ * key, each 32 bytes in hex. Any number is taken: the app that opens the link
+ * says who has to update when the number is not its own.
  */
-const INVITE = /^fissa1-[0-9a-f]{64}-[0-9a-f]{64}$/;
+const INVITE = /^fissa\d{1,9}-[0-9a-f]{64}-[0-9a-f]{64}$/;
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/;
 const IPV6 = /^\[[0-9a-f:.]+\]:(\d{1,5})$/i;

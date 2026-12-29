@@ -29,3 +29,4 @@ pub use player::{
     LOOK_EVERY, LOOK_EVERY_LATER, SPEAKER_LAG, TAKEOVER_AFTER,
 };
 pub use spend::{Refusal, Spent, Unsettled, BOOST, SHIELD_FOR, SHIELD_FOR_TOP};
+pub use wire::PROTOCOL;

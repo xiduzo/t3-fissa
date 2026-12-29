@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use super::*;
 use crate::link::Limits;
 
+mod forgetting;
+
 /// A port nothing listens on right now, and that no other test was given.
 ///
 /// A device binds its port a moment after the port is found. So the port

@@ -68,5 +68,7 @@ node does not know it exists.
   hint for the party names an overlay that `p2panda-net` derives with a private
   constant, copied into `node.rs`. A test with eight departed devices fails on its
   time limit if an upgrade changes it.
-- **The owner named in an invite may have gone home.** Then joining falls back to
-  discovery's pace. The beacon does not say which device sent it.
+- **The owner named in an invite may have gone home.** Then joining by a code or a
+  link falls back to discovery's pace. A party picked from the list does not: its
+  beacon names the device that said it
+  ([ADR-0011](0011-a-protocol-number-says-which-apps-can-be-at-one-party.md)).

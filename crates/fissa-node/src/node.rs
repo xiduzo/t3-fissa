@@ -3,13 +3,16 @@
 //!
 //! There is no relay and no server. Devices reach each other directly, on the
 //! same network.
+//!
+//! What a device holds of a party is in its store until it leaves the party.
+//! Then all of it is deleted: see [`Node::forget`].
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fissa_core::{wire, Action, Op, Party};
 use futures_util::StreamExt;
@@ -25,14 +28,19 @@ use p2panda_net::utils::from_verifying_key;
 use p2panda_net::{AddressBook, Discovery, Endpoint, Gossip, LogSync, MdnsDiscovery};
 use p2panda_store::logs::LogStore;
 use p2panda_store::topics::TopicStore;
-use p2panda_store::{SqliteStore, SqliteStoreBuilder};
+use p2panda_store::{SqliteStore, SqliteStoreBuilder, Transaction};
 use p2panda_stream::ingest::{ingest_operation, IngestError, IngestResult, OooBuffer};
 use p2panda_sync::protocols::TopicLogSyncEvent;
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::link::{Arrived, Limits, Line, Link, Links, Side, Why};
+
+mod left;
+
+use left::{End, Left};
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -42,6 +50,13 @@ pub enum Error {
     Store(String),
     #[error("the entry could not be written: {0}")]
     Write(String),
+    /// This device was in the party before and deleted what it held of it.
+    /// It writes again when its own earlier entries are back: see
+    /// [`Node::forget`].
+    #[error("still getting back into the party: try again in a moment")]
+    NotBack,
+    #[error("this device left the party")]
+    Left,
 }
 
 fn store(error: impl Display) -> Error {
@@ -61,6 +76,9 @@ pub struct Config {
     pub mdns: bool,
     /// The file that holds every entry this device has. `None` keeps them
     /// in memory: a party then does not survive a restart of the app.
+    ///
+    /// Next to it, with `left` for its last part, the device keeps where
+    /// its own log ended in each party it deleted: see [`Node::forget`].
     pub store: Option<PathBuf>,
     /// How many links a party keeps, and how patient it is with one.
     pub links: Limits,
@@ -71,6 +89,10 @@ pub struct Config {
 pub struct Node {
     key: SigningKey,
     store: SqliteStore,
+    /// Whether the store is a file, and not kept in memory.
+    on_disk: bool,
+    /// Where this device's own log ended in the parties it deleted.
+    left: Arc<Left>,
     address_book: AddressBook,
     sync: LogSync<SqliteStore, Topic, ()>,
     /// The UDP port the device listens on over IPv4.
@@ -99,6 +121,12 @@ impl Node {
         .build()
         .await
         .map_err(store)?;
+        let left = Arc::new(Left::open(
+            config
+                .store
+                .as_ref()
+                .map(|file| file.with_extension("left")),
+        ));
         let address_book = AddressBook::builder()
             .store(store.clone())
             .spawn()
@@ -146,6 +174,8 @@ impl Node {
         Ok(Self {
             key,
             store,
+            on_disk: config.store.is_some(),
+            left,
             address_book,
             sync,
             port,
@@ -265,14 +295,183 @@ impl Node {
         Ok((state, head))
     }
 
+    /// Deletes everything this device holds of a party: every member's log
+    /// there, and its own. Call it for a party that is not joined, after
+    /// [`Fissa::close`].
+    ///
+    /// The other devices of the party still hold this device's log. Where
+    /// it ended is kept, and nothing else. A later [`Node::join`] of the
+    /// same party then waits for the log to come back and goes on from its
+    /// end, where a new start would fork it.
+    ///
+    /// # Errors
+    ///
+    /// When the end of the log cannot be kept or the store fails. Nothing
+    /// is deleted then.
+    pub async fn forget(&self, topic: Topic) -> Result<(), Error> {
+        let me = self.key.verifying_key();
+        let logs: BTreeMap<VerifyingKey, Vec<Topic>> = TopicStore::resolve(&self.store, &topic)
+            .await
+            .map_err(store)?;
+        let mut end: Option<End> = None;
+        for log_id in logs.get(&me).into_iter().flatten() {
+            let mut entries = LogStore::<AnyOperation, _, Topic, _, _>::log_entries(
+                &self.store,
+                &me,
+                log_id,
+                None,
+                None,
+            )
+            .map_err(store)?;
+            while let Some(entry) = entries.next().await {
+                let entry = entry.map_err(store)?;
+                let at = (entry.entry.header.seq_num, entry.entry.hash);
+                if end.is_none_or(|(seq, _)| at.0 > seq) {
+                    end = Some(at);
+                }
+            }
+        }
+        // First: a device that stops between the two still has its log.
+        if let Some(end) = end {
+            self.left.keep(&topic, end).map_err(store)?;
+        }
+
+        let permit = self.store.begin().await.map_err(store)?;
+        match self.delete(&topic, &logs).await {
+            Ok(()) => self.store.commit(permit).await.map_err(store)?,
+            Err(error) => {
+                let _ = self.store.rollback(permit).await;
+                return Err(error);
+            }
+        }
+        // Best effort. The entries are deleted: when their bytes stay,
+        // the next call takes them out, and the app calls at every start.
+        let _ = self.scrub().await;
+        Ok(())
+    }
+
+    /// Takes what was deleted out of the store's files too. A deleted entry
+    /// is gone for the store, but its bytes stay in the file until others
+    /// are written over them, and in the file next to it that holds the
+    /// last writes. This writes the store anew without them and empties
+    /// that other file. A store in memory has no files.
+    ///
+    /// # Errors
+    ///
+    /// When the store stays busy. The bytes then go at the next call.
+    pub async fn scrub(&self) -> Result<(), Error> {
+        if !self.on_disk {
+            return Ok(());
+        }
+        let mut tries = 0;
+        loop {
+            match self.scrub_once().await {
+                Ok(()) => return Ok(()),
+                Err(error) if tries == SCRUB_TRIES => return Err(error),
+                Err(_) => {
+                    tries += 1;
+                    tokio::time::sleep(SCRUB_AGAIN_AFTER).await;
+                }
+            }
+        }
+    }
+
+    async fn scrub_once(&self) -> Result<(), Error> {
+        let pool = self.store.pool();
+        sqlx::query("VACUUM").execute(pool).await.map_err(store)?;
+        // The answer says first whether something still read the file of
+        // the last writes. Then it is not emptied.
+        let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(pool)
+            .await
+            .map_err(store)?;
+        if busy == 0 {
+            Ok(())
+        } else {
+            Err(Error::Store("the store is busy".to_owned()))
+        }
+    }
+
+    /// Deletes the logs of a party and takes them off its topic. Inside a
+    /// transaction: all of it happens or none.
+    async fn delete(
+        &self,
+        topic: &Topic,
+        logs: &BTreeMap<VerifyingKey, Vec<Topic>>,
+    ) -> Result<(), Error> {
+        for (author, log_ids) in logs {
+            for log_id in log_ids {
+                // Every entry below the highest place a log can have. A log
+                // has no gaps, so none gets there.
+                LogStore::<AnyOperation, _, Topic, _, _>::prune_entries_tx(
+                    &self.store,
+                    author,
+                    log_id,
+                    &SeqNum::MAX,
+                )
+                .await
+                .map_err(store)?;
+                TopicStore::<Topic, _, Topic>::remove_tx(&self.store, topic, author, log_id)
+                    .await
+                    .map_err(store)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The parties this device holds entries of.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn held(&self) -> Result<Vec<Topic>, Error> {
+        // The store reads its topics inside a transaction.
+        let permit = self.store.begin().await.map_err(store)?;
+        let topics = TopicStore::<Topic, VerifyingKey, Topic>::topics(&self.store).await;
+        self.store.commit(permit).await.map_err(store)?;
+        topics.map_err(store)
+    }
+
+    /// When the newest entry this device holds of a party was written, by
+    /// its author's clock in microseconds. `None` when it holds none.
+    ///
+    /// An entry dated after `before` does not count: a clock that runs
+    /// ahead must not make a party look alive for as long as it is ahead.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot be read.
+    pub async fn newest(&self, topic: &Topic, before: u64) -> Result<Option<u64>, Error> {
+        let (state, _) = self.stored(topic).await?;
+        Ok(state
+            .ops
+            .values()
+            .map(|op| op.timestamp)
+            .filter(|at| *at <= before)
+            .max())
+    }
+
     /// Joins a party and starts syncing it with every device that has it.
     /// `owner` is the member who started it.
+    ///
+    /// A device that deleted this party before writes nothing in it until
+    /// its own log is back: see [`Fissa::waits`].
     ///
     /// # Errors
     ///
     /// When the store cannot be read or sync for the topic cannot be started.
     pub async fn join(&self, topic: Topic, owner: VerifyingKey) -> Result<Fissa, Error> {
         let (state, head) = self.stored(&topic).await?;
+        // The end of the log this device deleted, while the store holds
+        // less of it.
+        let awaited = self
+            .left
+            .of(&topic)
+            .filter(|end| head.is_none_or(|(seq, _)| seq < end.0));
+        if awaited.is_none() {
+            self.left.drop_for(&topic);
+        }
+        let (back, _) = watch::channel(awaited.is_none());
         let handle = self.sync.stream(topic, true).await.map_err(network)?;
         let mut events = handle.subscribe().await.map_err(network)?;
         let (changed, _) = watch::channel(0);
@@ -285,6 +484,13 @@ impl Node {
             handle,
             address_book: self.address_book.clone(),
             state: Mutex::new(state),
+            own: tokio::sync::Mutex::new(Own {
+                head,
+                awaited,
+                closed: false,
+            }),
+            back,
+            left: Arc::clone(&self.left),
             changed,
             links: Links::new(self.links),
             arrived,
@@ -299,21 +505,33 @@ impl Node {
                 // other.
                 let early = OooBuffer::new();
                 let mut network = true;
+                // Whether a device has sent all it had of the party, and
+                // when this one stops waiting for the rest of its own log.
+                let mut synced = false;
+                let mut go_on_at: Option<Instant> = None;
                 loop {
                     tokio::select! {
                         event = events.next(), if network => match event {
-                            Some(Ok(event)) => shared.network_said(&early, event).await,
+                            Some(Ok(event)) => synced |= shared.network_said(&early, event).await,
                             // This subscriber fell behind and events were
                             // dropped. The next sync session brings the
                             // entries again.
                             Some(Err(_)) => shared.links.lost_track_of_the_network(),
                             None => network = false,
                         },
-                        Some(arrived) = from_links.recv() => {
-                            shared
-                                .take_in(&early, arrived.operation, Some(arrived.link))
-                                .await;
+                        Some(arrived) = from_links.recv() => match arrived {
+                            Arrived::Entry { link, operation } => {
+                                shared.take_in(&early, operation, Some(link)).await;
+                            }
+                            Arrived::Synced => synced = true,
+                        },
+                        () = until(go_on_at), if go_on_at.is_some() => {
+                            shared.go_on().await;
+                            go_on_at = None;
                         }
+                    }
+                    if synced && go_on_at.is_none() && shared.short_of_its_log().await {
+                        go_on_at = Some(Instant::now() + PATIENCE);
                     }
                 }
             }
@@ -321,8 +539,7 @@ impl Node {
 
         Ok(Fissa {
             shared,
-            head: tokio::sync::Mutex::new(head),
-            receiver,
+            receiver: Mutex::new(Some(receiver)),
         })
     }
 }
@@ -330,6 +547,37 @@ impl Node {
 /// How many entries from links wait to be stored before the links have to
 /// wait.
 const ARRIVING: usize = 64;
+
+/// How often [`Node::scrub`] tries again when the store is busy, and how
+/// long it waits in between.
+const SCRUB_TRIES: u8 = 5;
+const SCRUB_AGAIN_AFTER: Duration = Duration::from_millis(100);
+
+/// How long a device that joined a party again waits for the rest of its
+/// own log, once a device has sent all it had of the party. Then it goes on
+/// from what came back: the rest never left this device, or is on a device
+/// that is not here.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Waits until a moment, or for ever when there is none.
+async fn until(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => tokio::time::sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// This device's own log in a party.
+struct Own {
+    /// Its last entry. Held across a write, so two actions cannot claim the
+    /// same position.
+    head: Option<End>,
+    /// The end of the log this device deleted, until that log is back. The
+    /// device writes nothing while it waits.
+    awaited: Option<End>,
+    /// The party was left: nothing more is written.
+    closed: bool,
+}
 
 /// What a party's own tasks share: the one that takes entries in, and one
 /// for each link.
@@ -342,6 +590,11 @@ pub(crate) struct Shared {
     handle: SyncHandle<Operation, TopicLogSyncEvent>,
     address_book: AddressBook,
     state: Mutex<State>,
+    own: tokio::sync::Mutex<Own>,
+    /// Whether this device may write: `false` while it waits for its own
+    /// log.
+    back: watch::Sender<bool>,
+    left: Arc<Left>,
     pub(crate) changed: watch::Sender<u64>,
     pub(crate) links: Links,
     /// Where a link hands over the entries it received.
@@ -369,12 +622,13 @@ impl Shared {
     }
 
     /// What the network says about one sync session: an entry, or that the
-    /// session with a member runs or is over.
+    /// session with a member runs or is over. Returns `true` when the other
+    /// device has sent all it had of the party.
     async fn network_said(
         &self,
         early: &OooBuffer<Topic, ()>,
         event: p2panda_sync::FromSync<TopicLogSyncEvent>,
-    ) {
+    ) -> bool {
         match event.event {
             TopicLogSyncEvent::OperationReceived { operation, .. } => {
                 self.links.on_network(event.session_id, event.remote);
@@ -383,13 +637,59 @@ impl Shared {
             TopicLogSyncEvent::SessionFinished { .. } | TopicLogSyncEvent::Failed { .. } => {
                 self.links.off_network(event.session_id);
             }
+            TopicLogSyncEvent::SyncFinished { .. } => {
+                self.links.on_network(event.session_id, event.remote);
+                return true;
+            }
             TopicLogSyncEvent::SessionStarted
             | TopicLogSyncEvent::SyncStarted { .. }
-            | TopicLogSyncEvent::SyncFinished { .. }
             | TopicLogSyncEvent::LiveModeStarted => {
                 self.links.on_network(event.session_id, event.remote);
             }
         }
+        false
+    }
+
+    /// Takes note of an entry of this device's own log that another device
+    /// brought back. With the last one, the device writes again.
+    async fn came_back(&self, entry: End) {
+        let mut own = self.own.lock().await;
+        if own.head.is_none_or(|(seq, _)| entry.0 > seq) {
+            own.head = Some(entry);
+        }
+        if own.awaited.is_some_and(|(seq, _)| entry.0 >= seq) {
+            self.writes_again(&mut own);
+        }
+    }
+
+    /// Whether this device waits for more of its own log than came back,
+    /// from a party that did come back.
+    async fn short_of_its_log(&self) -> bool {
+        if *self.back.borrow() {
+            return false;
+        }
+        let empty = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ops
+            .is_empty();
+        !empty && self.own.lock().await.awaited.is_some()
+    }
+
+    /// Stops waiting for the rest of this device's own log: it goes on from
+    /// what came back.
+    async fn go_on(&self) {
+        let mut own = self.own.lock().await;
+        if own.awaited.is_some() {
+            self.writes_again(&mut own);
+        }
+    }
+
+    fn writes_again(&self, own: &mut Own) {
+        own.awaited = None;
+        self.left.drop_for(&self.topic);
+        self.back.send_replace(true);
     }
 
     /// Checks an entry that arrived and stores it. The one way in, for an
@@ -437,11 +737,23 @@ impl Shared {
                 return;
             }
         };
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        for entry in &entries {
-            state.take(entry);
+        {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            for entry in &entries {
+                state.take(entry);
+            }
         }
-        drop(state);
+        // An entry of this device's own log comes from another device only
+        // when this one deleted it: see [`Node::forget`].
+        let me = self.key.verifying_key();
+        let mine = entries
+            .iter()
+            .filter(|entry| entry.header.verifying_key == me)
+            .map(|entry| (entry.header.seq_num, entry.hash))
+            .max_by_key(|(seq, _)| *seq);
+        if let Some(mine) = mine {
+            self.came_back(mine).await;
+        }
         self.changed.send_modify(|version| *version += 1);
 
         self.links.push(&entries, link);
@@ -503,10 +815,8 @@ impl State {
 /// its links.
 pub struct Fissa {
     shared: Arc<Shared>,
-    /// The last entry of this device's own log. Held across a write, so two
-    /// actions cannot claim the same position.
-    head: tokio::sync::Mutex<Option<(SeqNum, Hash)>>,
-    receiver: JoinHandle<()>,
+    /// The task that takes entries in. `None` once the party is closed.
+    receiver: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Fissa {
@@ -515,11 +825,19 @@ impl Fissa {
     ///
     /// # Errors
     ///
-    /// When the entry cannot be written or stored.
+    /// When the entry cannot be written or stored, when this device still
+    /// waits for its own earlier entries ([`Fissa::waits`]), and after
+    /// [`Fissa::close`].
     pub async fn act(&self, action: Action) -> Result<Op, Error> {
         let shared = &self.shared;
-        let mut head = self.head.lock().await;
-        let entry = wire::write(&shared.key, *head, now(), action)
+        let mut own = shared.own.lock().await;
+        if own.closed {
+            return Err(Error::Left);
+        }
+        if own.awaited.is_some() {
+            return Err(Error::NotBack);
+        }
+        let entry = wire::write(&shared.key, own.head, now(), action)
             .map_err(|error| Error::Write(error.to_string()))?;
         ingest_operation(
             &shared.store,
@@ -531,8 +849,8 @@ impl Fissa {
         )
         .await
         .map_err(|error| Error::Store(error.to_string()))?;
-        *head = Some((entry.header.seq_num, entry.hash));
-        drop(head);
+        own.head = Some((entry.header.seq_num, entry.hash));
+        drop(own);
 
         let body = entry.body.as_ref().map(Body::as_bytes);
         let op = wire::read(&entry.header.encode(), body)
@@ -551,6 +869,43 @@ impl Fissa {
         shared.links.push(std::slice::from_ref(&entry), None);
         let _ = shared.handle.publish(entry);
         Ok(op)
+    }
+
+    /// Whether this device writes nothing yet. It was in this party
+    /// before and deleted what it held of it ([`Node::forget`]), and its
+    /// own earlier entries are not back from the other devices.
+    ///
+    /// It writes again when they are, or two seconds after a device has
+    /// sent all it had of the party: then it goes on from what came back.
+    /// In a party that no device brings, it keeps waiting.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        !*self.shared.back.borrow()
+    }
+
+    /// Becomes `true` when this device may write: see [`Fissa::waits`].
+    #[must_use]
+    pub fn back(&self) -> watch::Receiver<bool> {
+        self.shared.back.subscribe()
+    }
+
+    /// Stops the party on this device: nothing more of it is stored or
+    /// written, and its links end. When this returns, [`Node::forget`]
+    /// deletes it for good, whoever else still holds this `Fissa`.
+    pub async fn close(&self) {
+        self.shared.own.lock().await.closed = true;
+        let receiver = self
+            .receiver
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(receiver) = receiver {
+            receiver.abort();
+            // Until the task is gone: an entry it was storing is in the
+            // store or not, and no other follows.
+            let _ = receiver.await;
+        }
+        self.shared.links.close_all();
     }
 
     /// The member this device is in the party.
@@ -640,7 +995,14 @@ impl Fissa {
 
 impl Drop for Fissa {
     fn drop(&mut self) {
-        self.receiver.abort();
+        let receiver = self
+            .receiver
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(receiver) = receiver {
+            receiver.abort();
+        }
         self.shared.links.close_all();
     }
 }

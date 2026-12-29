@@ -7,6 +7,12 @@
 //! device keeps the newest beacon of each party and forgets a party it has
 //! not heard for a while.
 //!
+//! The lobby is the same for every version of the app, and the invite in a
+//! beacon starts with the party's protocol number. So a device also lists a
+//! party it cannot join, and says who has to update. Of such a beacon it
+//! needs only the invite. A later protocol may add to a beacon, or leave
+//! something out. It does not rename what is there.
+//!
 //! One member announces a party at a time. The host does while it is there.
 //! A guest does only when it has heard nobody else announce the party for
 //! a while, so the party stays findable when the host's phone is gone, and
@@ -26,6 +32,9 @@
 //!   so this costs no memory, but it can keep real parties off the list.
 //! - It cannot make a device load an address of its choosing: a cover that
 //!   is not on Spotify's image host is left out.
+//! - It can name any device as the one that says the beacon. A device that
+//!   joins then asks that one for the party first. That costs a moment: the
+//!   party still comes from whoever has it, and everything in it is signed.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,13 +43,13 @@ use std::time::{Duration, Instant};
 
 use fissa_core::{Party, NAME_LENGTH};
 use futures_util::StreamExt;
-use p2panda_core::{Hash, Topic};
+use p2panda_core::{Hash, Topic, VerifyingKey};
 use p2panda_net::gossip::{GossipHandle, DEFAULT_MAX_MESSAGE_SIZE};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
-use super::{App, Invite, Nearby, NearbyTrack};
+use super::{App, AppError, Invite, Nearby, NearbyTrack, Protocol};
 use crate::node::{self, Fissa, Node};
 
 /// How many parties a device keeps. More than one room holds, and small
@@ -58,6 +67,10 @@ pub(super) const MOST_ARTISTS: usize = 5;
 
 /// The most characters of a cover's address. Spotify's are about 64.
 pub(super) const COVER_LENGTH: usize = 200;
+
+/// The most characters of an invite with another protocol number. One of
+/// this protocol has 136.
+const INVITE_LENGTH: usize = 200;
 
 /// How often a party is announced and how long it is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,16 +101,41 @@ impl Default for Timing {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "say", rename_all = "snake_case")]
 enum Beacon {
-    /// A party is going on.
-    Here { at: u64, party: Nearby },
+    /// A party is going on. `from` is the device that says so, as its key
+    /// in hex. It has the party and it is here now, so a device that joins
+    /// from the list syncs with it first.
+    Here {
+        at: u64,
+        #[serde(default)]
+        from: Option<String>,
+        party: Said,
+    },
     /// A party ended, or its last member went home.
     Over { at: u64, invite: String },
 }
 
+/// What a beacon says about a party. Only the invite has to be there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Said {
+    /// Starts with the party's protocol number.
+    invite: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    host_name: String,
+    /// How many members are there.
+    #[serde(default)]
+    people: u32,
+    #[serde(default)]
+    now_playing: Option<NearbyTrack>,
+}
+
 impl Beacon {
-    fn here(party: Nearby) -> Self {
+    fn here(party: Said, from: &VerifyingKey) -> Self {
         Self::Here {
             at: node::now(),
+            from: Some(from.to_hex()),
             party,
         }
     }
@@ -135,6 +173,8 @@ fn topic(network_id: &[u8; 32]) -> Topic {
 
 struct Heard {
     nearby: Nearby,
+    /// The device that said the beacon, if it named itself.
+    from: Option<VerifyingKey>,
     at: Instant,
 }
 
@@ -164,8 +204,11 @@ impl Shared {
         };
         let mut heard = self.heard();
         let changed = match beacon {
-            Beacon::Here { party: said, .. } => {
+            Beacon::Here {
+                party: said, from, ..
+            } => {
                 let Some(nearby) = checked(said) else { return };
+                let from = from.and_then(|from| from.parse().ok());
                 let known = heard.get(&nearby.invite);
                 let news = known.is_none_or(|known| known.nearby != nearby || !self.fresh(known));
                 if known.is_none() && heard.len() >= MOST_PARTIES {
@@ -175,7 +218,7 @@ impl Shared {
                     }
                 }
                 let at = Instant::now();
-                heard.insert(nearby.invite.clone(), Heard { nearby, at });
+                heard.insert(nearby.invite.clone(), Heard { nearby, from, at });
                 news
             }
             Beacon::Over { invite, .. } => heard.remove(&invite).is_some(),
@@ -215,17 +258,37 @@ impl Shared {
 
 /// A beacon as far as it is believed: an invite that reads as one, and
 /// texts no longer than a screen shows. `None` drops the beacon.
-fn checked(said: Nearby) -> Option<Nearby> {
-    // Written out again, so one party has one spelling.
-    let invite = said.invite.parse::<Invite>().ok()?.to_string();
-    Some(fitted(Nearby { invite, ..said }))
+///
+/// The invite of a party with another protocol number is read no further
+/// than that number. It is kept as it was said, to tell the party from the
+/// others, and nothing can join with it.
+fn checked(said: Said) -> Option<Nearby> {
+    let (invite, protocol) = match said.invite.parse::<Invite>() {
+        // Written out again, so one party has one spelling.
+        Ok(invite) => (invite.to_string(), Protocol::Same),
+        Err(AppError::NewerParty) => (said.invite.trim().to_owned(), Protocol::Newer),
+        Err(AppError::OlderParty) => (said.invite.trim().to_owned(), Protocol::Older),
+        Err(_) => return None,
+    };
+    if invite.len() > INVITE_LENGTH {
+        return None;
+    }
+    let said = fitted(Said { invite, ..said });
+    Some(Nearby {
+        invite: said.invite,
+        name: said.name,
+        host_name: said.host_name,
+        people: said.people,
+        now_playing: said.now_playing,
+        protocol,
+    })
 }
 
 /// A beacon with its texts no longer than a screen shows, and no cover that
 /// is not Spotify's. Done to what is said and again to what is heard.
-fn fitted(said: Nearby) -> Nearby {
+fn fitted(said: Said) -> Said {
     let cut = |text: String, most: usize| -> String { text.chars().take(most).collect() };
-    Nearby {
+    Said {
         invite: said.invite,
         name: cut(said.name, NAME_LENGTH),
         host_name: cut(said.host_name, NAME_LENGTH),
@@ -241,14 +304,15 @@ fn fitted(said: Nearby) -> Nearby {
             image: track
                 .image
                 .filter(|image| image.starts_with(COVERS) && image.len() <= COVER_LENGTH),
+            explicit: track.explicit,
         }),
     }
 }
 
 /// What a member says about their party.
-fn beacon_of(party: &Party, invite: &str, now: u64) -> Nearby {
+fn beacon_of(party: &Party, invite: &str, now: u64) -> Said {
     let playing = party.now_playing().filter(|_| !party.idle(now));
-    fitted(Nearby {
+    fitted(Said {
         invite: invite.to_owned(),
         name: party.rules.name.clone(),
         host_name: party
@@ -262,6 +326,7 @@ fn beacon_of(party: &Party, invite: &str, now: u64) -> Nearby {
                 name: info.name.clone(),
                 artists: info.artists.clone(),
                 image: info.image.clone(),
+                explicit: info.explicit,
             })
         }),
     })
@@ -343,8 +408,18 @@ impl Lobby {
         self.topic
     }
 
+    /// The device that announced a party last, if the party is on the list
+    /// and its beacon named one.
+    pub(super) fn announcer(&self, invite: &str) -> Option<VerifyingKey> {
+        self.shared
+            .heard()
+            .get(invite)
+            .filter(|known| self.shared.fresh(known))
+            .and_then(|known| known.from)
+    }
+
     /// The parties this device hears, apart from the one it is in. The
-    /// fullest party comes first.
+    /// ones it can join come first, and of those the fullest.
     pub(super) fn list(&self, mine: Option<&str>) -> Vec<Nearby> {
         let mut list: Vec<Nearby> = self
             .shared
@@ -353,7 +428,10 @@ impl Lobby {
             .filter(|known| self.shared.fresh(known) && Some(known.nearby.invite.as_str()) != mine)
             .map(|known| known.nearby.clone())
             .collect();
-        list.sort_by(|a, b| (b.people, &a.name, &a.invite).cmp(&(a.people, &b.name, &b.invite)));
+        let key = |party: &Nearby, people| (party.protocol != Protocol::Same, people);
+        list.sort_by(|a, b| {
+            (key(a, b.people), &a.name, &a.invite).cmp(&(key(b, a.people), &b.name, &b.invite))
+        });
         list
     }
 
@@ -391,7 +469,7 @@ struct Announcer {
 impl Announcer {
     async fn run(self, mut changes: tokio::sync::watch::Receiver<u64>) {
         let every = self.shared.timing.every;
-        let mut said: Option<(Nearby, Instant)> = None;
+        let mut said: Option<(Said, Instant)> = None;
         let mut said_over = false;
         // Whether no other member was here when this device last looked.
         let mut alone = false;
@@ -430,7 +508,7 @@ impl Announcer {
                 // A party with nobody here has nothing to say: its last
                 // member is on the way out.
                 if my_turn && due && beacon.people > 0 {
-                    self.shared.say(Beacon::here(beacon.clone())).await;
+                    self.shared.say(Beacon::here(beacon.clone(), &me)).await;
                     said = Some((beacon, Instant::now()));
                 }
             }

@@ -5,7 +5,8 @@
 //! The body is CBOR: the author's clock and the action.
 //!
 //! The format is a promise between app versions. `the_body_of_a_vote_is_stable`
-//! fails when it changes.
+//! and `the_body_of_an_add_is_stable` fail when it changes. A change that an
+//! older app cannot live with raises [`PROTOCOL`].
 
 use p2panda_core::cbor::{decode_cbor, encode_cbor, DecodeError, EncodeError};
 use p2panda_core::{
@@ -16,6 +17,30 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::op::{Action, Op};
+
+/// The protocol number. Two apps can be at one party when theirs are equal.
+/// It is the number in an invite, so every beacon carries it too. A device
+/// does not join a party with another number: it says who has to update.
+///
+/// Raise it by one with a change after which an app from before the change
+/// cannot take part:
+///
+/// - It cannot read an entry: a field of an action was renamed, removed or
+///   retyped, or added without a default.
+/// - It folds another party from the same entries: a rule changed, or a new
+///   action or field decides the queue, the player, the host or the points.
+/// - It cannot follow the devices around it: p2panda was raised, or an
+///   invite, an ask or a link changed shape.
+///
+/// Leave it alone when the app from before can do without the change. A new
+/// field that is only shown and has a default is such a change (`explicit`
+/// on a track). So is a new action that an app can skip and still fold the
+/// same queue, player, host and points: [`read`] tells its body apart from
+/// a forgery, and the device keeps the entry and passes it on.
+///
+/// The network id and the lobby's topic never follow this number. They are
+/// how an app hears a party it cannot join.
+pub const PROTOCOL: u32 = 1;
 
 /// The largest body an entry may have, in bytes. An add with its track info
 /// is a few hundred. A device drops anything larger without storing it or
@@ -259,17 +284,103 @@ mod tests {
         assert_eq!(read.expect("it reads").action, play(0));
     }
 
+    /// An add as an app wrote it before a track said whether it is explicit.
+    #[derive(Serialize)]
+    struct AddBefore {
+        at: u64,
+        action: ActionBefore,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum ActionBefore {
+        AddTrack {
+            track: TrackId,
+            round: u32,
+            info: InfoBefore,
+        },
+    }
+
+    #[derive(Serialize)]
+    struct InfoBefore {
+        name: String,
+        artists: Vec<String>,
+        image: Option<String>,
+        duration_ms: u32,
+    }
+
+    fn add(explicit: bool) -> Action {
+        Action::AddTrack {
+            track: TrackId("song".to_owned()),
+            round: 0,
+            info: TrackInfo {
+                name: "Song".to_owned(),
+                artists: vec!["Someone".to_owned()],
+                image: None,
+                duration_ms: 200,
+                explicit,
+            },
+        }
+    }
+
     #[test]
-    fn the_body_of_a_vote_is_stable() {
-        let entry = written(&SigningKey::generate(), None, vote());
+    fn an_add_written_without_the_flag_reads_as_not_explicit() {
+        let key = SigningKey::generate();
+        let before = AddBefore {
+            at: 1_000,
+            action: ActionBefore::AddTrack {
+                track: TrackId("song".to_owned()),
+                round: 0,
+                info: InfoBefore {
+                    name: "Song".to_owned(),
+                    artists: vec!["Someone".to_owned()],
+                    image: None,
+                    duration_ms: 200,
+                },
+            },
+        };
+        let body = Body::from_bytes(encode_cbor(&before).expect("cbor"));
+        let header = Header::<()>::builder()
+            .body(body.as_bytes())
+            .build(&key, ());
+
+        let read = received(&Operation::from_parts(header, Some(body)));
+
+        assert_eq!(read.expect("it reads").action, add(false));
+    }
+
+    #[test]
+    fn the_flag_of_an_explicit_track_travels_with_the_add() {
+        let entry = written(&SigningKey::generate(), None, add(true));
+
+        assert_eq!(received(&entry).expect("it reads").action, add(true));
+    }
+
+    fn hex_of(action: Action) -> String {
+        let entry = written(&SigningKey::generate(), None, action);
         let body = entry.body.expect("a written entry has a body");
-        let hex = body.as_bytes().iter().fold(String::new(), |mut hex, byte| {
+        body.as_bytes().iter().fold(String::new(), |mut hex, byte| {
             write!(hex, "{byte:02x}").expect("writing to a string");
             hex
-        });
+        })
+    }
 
+    /// The add is the entry that says how a track is shown. When this fails
+    /// on purpose, see [`PROTOCOL`] for whether the number goes up.
+    #[test]
+    fn the_body_of_an_add_is_stable() {
         assert_eq!(
-            hex,
+            hex_of(add(true)),
+            "a26261741903e866616374696f6ea1696164645f747261636ba364696e666fa5646e616d6564536f6e6765696d616765f667617274697374738167536f6d656f6e65686578706c69636974f56b6475726174696f6e5f6d7318c865726f756e640065747261636b64736f6e67"
+        );
+    }
+
+    /// When this fails on purpose, an app from before no longer reads a
+    /// vote: raise [`PROTOCOL`].
+    #[test]
+    fn the_body_of_a_vote_is_stable() {
+        assert_eq!(
+            hex_of(vote()),
             "a26261741903e866616374696f6ea164766f7465a364766f746562757065726f756e640065747261636b7634754c5536684d436a4d4937354d314132744b555143"
         );
     }
