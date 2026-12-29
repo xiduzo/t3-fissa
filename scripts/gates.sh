@@ -29,4 +29,10 @@ bun install --frozen-lockfile
 bun run check-types
 bun --filter native doctor
 
+echo "== site"
+cd "$root"
+bun --filter site check-types
+bun --filter site test
+bun --filter site build
+
 echo "gates passed"

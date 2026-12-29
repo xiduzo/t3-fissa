@@ -1,0 +1,48 @@
+---
+import { stores } from "../lib/site";
+
+interface Props {
+  /** `light` where the stores are the page's main action, `outline` beside one. */
+  kind?: "light" | "outline";
+}
+
+const { kind = "light" } = Astro.props;
+---
+
+<ul class="stores">
+  <li>
+    <a class:list={["button", `button-${kind}`, "store"]} href={stores.apple}>
+      <span class="top">Download on the</span>
+      <span>App Store</span>
+    </a>
+  </li>
+  <li>
+    <a class:list={["button", `button-${kind}`, "store"]} href={stores.google}>
+      <span class="top">Get it on</span>
+      <span>Google Play</span>
+    </a>
+  </li>
+</ul>
+
+<style>
+  .stores {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.75rem;
+    max-width: 26rem;
+  }
+
+  .store {
+    flex-direction: column;
+    gap: 0;
+    width: 100%;
+    padding: 0.5rem 1rem;
+  }
+
+  .top {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    opacity: 0.8;
+  }
+</style>

@@ -1,0 +1,22 @@
+---
+import Page from "../layouts/Page.astro";
+import { href } from "../lib/paths";
+import { name } from "../lib/site";
+---
+
+<Page title={`Page not found · ${name}`} description="There is no page at this address." path="/404" listed={false}>
+  <div class="wrap read stack stack-l lost">
+    <div class="stack">
+      <h1>Nothing plays here</h1>
+      <p class="lead">There is no page at this address.</p>
+    </div>
+    <p><a class="button button-light" href={href("/")}>Go to the start</a></p>
+    <p class="muted">Came here with an invite? Ask for the link or the QR code again.</p>
+  </div>
+</Page>
+
+<style>
+  .lost {
+    padding-block: var(--space-xl);
+  }
+</style>

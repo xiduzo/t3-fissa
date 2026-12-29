@@ -1,0 +1,68 @@
+---
+import { Font, getImage } from "astro:assets";
+
+import icon from "../../../native/assets/images/icon.png";
+import joinCard from "../assets/card-join.png";
+import siteCard from "../assets/card.png";
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import { absolute, href } from "../lib/paths";
+import { background, name } from "../lib/site";
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+  /** The page's own address on the site, such as `/privacy`. */
+  path: `/${string}`;
+  /** The picture a chat shows for a link to this page. */
+  card?: "site" | "join";
+  /** False keeps the page out of search results. */
+  listed?: boolean;
+}
+
+const { title, description, path, card = "site", listed = true } = Astro.props;
+
+const address = absolute(href(path), Astro.site);
+const picture = card === "join" ? joinCard : siteCard;
+const favicon = await getImage({ src: icon, width: 64, height: 64, format: "png" });
+const touch = await getImage({ src: icon, width: 180, height: 180, format: "png" });
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={address} />
+    {!listed && <meta name="robots" content="noindex" />}
+    <meta name="theme-color" content={background} />
+    <meta name="color-scheme" content="dark" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" type="image/png" sizes="64x64" href={favicon.src} />
+    <link rel="apple-touch-icon" href={touch.src} />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={name} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={address} />
+    <meta property="og:image" content={absolute(picture.src, Astro.site)} />
+    <meta property="og:image:width" content={String(picture.width)} />
+    <meta property="og:image:height" content={String(picture.height)} />
+    <meta property="og:image:alt" content={`The ${name} app icon: bright letters on black.`} />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <Font cssVariable="--font-inter" preload />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <Header />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer />
+  </body>
+</html>

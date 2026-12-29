@@ -1,0 +1,386 @@
+/* Fissa's look on the web: the app's tokens (docs/steering/DESIGN.md). */
+
+:root {
+  color-scheme: dark;
+
+  /* Pinkey, the theme outside a party. */
+  --background: #150423;
+  --accent: #ff5fe5;
+  --text: #ffcaf7;
+  --gradient-end: #ff5f72;
+
+  --surface: rgb(255 255 255 / 4%);
+  --raised: rgb(255 255 255 / 8%);
+  --line: rgb(255 255 255 / 8%);
+  --muted: rgb(255 255 255 / 56%);
+  --on-accent: var(--background);
+  --tint: color-mix(in srgb, var(--accent) 12%, transparent);
+  --tint-line: color-mix(in srgb, var(--accent) 38%, transparent);
+  --on-light-muted: color-mix(in srgb, var(--background) 72%, transparent);
+  --gradient: linear-gradient(135deg, var(--accent), var(--gradient-end));
+
+  --space-xs: 0.25rem;
+  --space-s: 0.5rem;
+  --space-m: 1rem;
+  --space-l: 1.5rem;
+  --space-xl: 2.5rem;
+  --space-xxl: 4rem;
+
+  --radius-s: 10px;
+  --radius-l: 16px;
+  --radius-xxl: 24px;
+  --radius-pill: 999px;
+
+  --wide: 56.25rem;
+  --read: 40rem;
+}
+
+/* A party's theme follows from its invite; the join page sets it. */
+:root[data-theme="orangy"] {
+  --background: #1c0a00;
+  --accent: #ff5f5f;
+  --text: #ffc9c9;
+  --gradient-end: #ff995f;
+}
+:root[data-theme="greeny"] {
+  --background: #021600;
+  --accent: #5fff95;
+  --text: #cbffe3;
+  --gradient-end: #5fffec;
+}
+:root[data-theme="blueey"] {
+  --background: #001428;
+  --accent: #5fb2ff;
+  --text: #cbf9ff;
+  --gradient-end: #18fff1;
+}
+:root[data-theme="sunny"] {
+  --background: #241800;
+  --accent: #ffad33;
+  --text: #ffc9c9;
+  --gradient-end: #dfff5f;
+}
+:root[data-theme="limey"] {
+  --background: #0b1a00;
+  --accent: #ccff5f;
+  --text: #fffed9;
+  --gradient-end: #bcff4e;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--background);
+  color: var(--text);
+  font-family: var(--font-inter), system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: var(--space-l);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  font-size: 1.0625rem;
+  /* A glow of the party's colour behind the top of the page. */
+  background-image: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 22%, transparent), transparent);
+  background-position: 50% -24rem;
+  background-repeat: no-repeat;
+  background-size: 110rem 48rem;
+}
+
+main {
+  flex: 1;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+figure {
+  margin: 0;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.25rem, 9vw, 3.75rem);
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+}
+
+h2 {
+  font-size: clamp(1.625rem, 5vw, 2.125rem);
+}
+
+h3 {
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+a {
+  color: inherit;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  color: var(--accent);
+}
+
+:focus-visible {
+  outline: 3px solid var(--text);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.skip {
+  position: absolute;
+  left: var(--space-m);
+  top: -6rem;
+  z-index: 10;
+  padding: var(--space-s) var(--space-m);
+  border-radius: var(--radius-pill);
+  background: var(--text);
+  color: var(--background);
+  font-weight: 700;
+}
+
+.skip:focus {
+  top: var(--space-m);
+}
+
+.skip:hover {
+  color: var(--background);
+}
+
+/* Layout */
+
+.wrap {
+  width: 100%;
+  max-width: calc(var(--wide) + 2 * var(--space-l));
+  margin-inline: auto;
+  padding-inline: var(--space-l);
+}
+
+.read {
+  max-width: calc(var(--read) + 2 * var(--space-l));
+}
+
+.section {
+  padding-block: var(--space-xl);
+}
+
+@media (min-width: 48rem) {
+  .section {
+    padding-block: var(--space-xxl);
+  }
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.stack-l {
+  gap: var(--space-l);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.lead {
+  font-size: clamp(1.125rem, 3.4vw, 1.3125rem);
+  line-height: 1.45;
+  color: var(--muted);
+  max-width: 34rem;
+}
+
+.small {
+  font-size: 0.9375rem;
+}
+
+/* Buttons: a pill, 57 high, as in the app. */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-s);
+  min-height: 3.5625rem;
+  padding: 0.75rem 1.75rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.button-light {
+  background: var(--text);
+  color: var(--background);
+}
+
+.button-outline {
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+  color: var(--text);
+}
+
+.button-primary:hover,
+.button-light:hover {
+  color: var(--background);
+  filter: brightness(1.08);
+}
+
+.button-outline:hover {
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button {
+    transition:
+      filter 120ms ease,
+      border-color 120ms ease,
+      transform 120ms ease;
+  }
+
+  .button:active {
+    transform: scale(0.98);
+  }
+}
+
+/* Cards */
+
+.card {
+  padding: var(--space-l);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xxl);
+  background: var(--surface);
+}
+
+/* Light means "look here": the theme's lightest colour, dark text. */
+.card-light {
+  border-color: transparent;
+  background: var(--text);
+  color: var(--background);
+}
+
+.card-light .muted {
+  color: var(--on-light-muted);
+}
+
+.card-light a:hover {
+  color: inherit;
+  text-decoration-thickness: 0.14em;
+}
+
+.card-light :focus-visible {
+  outline-color: var(--background);
+}
+
+/* Running text: the privacy page. */
+
+.prose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-m);
+}
+
+.prose h2 {
+  margin-top: var(--space-l);
+  font-size: 1.5rem;
+}
+
+.prose p,
+.prose li {
+  color: rgb(255 255 255 / 78%);
+}
+
+.prose strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.prose ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  padding-left: 1.25rem;
+  list-style: disc;
+}
+
+.prose li::marker {
+  color: var(--accent);
+}
+
+.prose a {
+  color: var(--text);
+}
+
+.prose a:hover {
+  color: var(--accent);
+}
+
+.prose .card-light p,
+.prose .card-light li {
+  color: inherit;
+}
+
+.prose .card-light a,
+.prose .card-light strong {
+  color: inherit;
+}

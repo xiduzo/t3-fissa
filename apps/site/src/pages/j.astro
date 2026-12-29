@@ -1,0 +1,157 @@
+---
+// Where an invite link and an invite's QR code lead: `/j#<invite>`, with
+// `&at=<ip:port>` when the link says where the host is. The invite is after
+// the `#`, so it is in no request. The script below reads it and opens the app.
+
+import { getImage } from "astro:assets";
+
+import icon from "../../../native/assets/images/icon.png";
+import StoreButtons from "../components/StoreButtons.astro";
+import Page from "../layouts/Page.astro";
+import { name } from "../lib/site";
+
+const logo = await getImage({ src: icon, width: 176, height: 176, format: "png" });
+---
+
+<Page
+  title={`Join a fissa · ${name}`}
+  description={`Someone invited you to a fissa. Open the invite in the ${name} app to add songs and vote. You need to be in the room, on the same Wi-Fi.`}
+  path="/j"
+  card="join"
+>
+  <div class="wrap read join">
+    <img class="logo" src={logo.src} alt="" width="88" height="88" />
+
+    <!-- The link carries an invite. -->
+    <section class="stack stack-l" data-when="invite" aria-labelledby="invite-title" hidden>
+      <div class="stack">
+        <h1 id="invite-title" tabindex="-1">You're invited to a fissa</h1>
+        <p class="lead">Open it in the {name} app to see the queue, add songs and vote.</p>
+      </div>
+      <a class="button button-primary open" data-open>Open in {name}</a>
+      <p class="muted">You need to be in the room. Joining works when your phone is on the same Wi-Fi as the fissa.</p>
+      <div class="stack later">
+        <h2>No app yet?</h2>
+        <p class="muted">Get {name}, then come back to this page and tap Open in {name}.</p>
+        <StoreButtons kind="outline" />
+      </div>
+      <p class="muted small">
+        The invite stays on your device. It is the part of the link after the #, and a browser sends that part to no one.
+      </p>
+    </section>
+
+    <!-- The link carries something that is not an invite. -->
+    <section class="stack stack-l" data-when="bad" aria-labelledby="bad-title" hidden>
+      <div class="stack">
+        <h1 id="bad-title" tabindex="-1">That invite doesn't work</h1>
+        <p class="lead">The link is cut off or changed. Ask someone in the fissa for a new link or code.</p>
+      </div>
+      <p class="muted">Already in the room? Fissas on your Wi-Fi also show up in the app.</p>
+      <StoreButtons kind="outline" />
+    </section>
+
+    <!-- No invite in the link, and what shows before the script has run. -->
+    <section class="stack stack-l" data-when="none" aria-labelledby="none-title">
+      <div class="stack">
+        <h1 id="none-title">Join a fissa</h1>
+        <p class="lead">
+          An invite is a link or a QR code that someone in a fissa shows you from the app. Open their link or scan their
+          code, and this page opens {name} on that fissa.
+        </p>
+      </div>
+      <noscript>
+        <p class="card">Came here with an invite? This page needs JavaScript to read it.</p>
+      </noscript>
+      <p class="muted">
+        No invite at hand? Ask someone in the room to show you theirs. Fissas on your Wi-Fi also show up in the app.
+      </p>
+      <StoreButtons />
+    </section>
+  </div>
+</Page>
+
+<script>
+  import { appLink, read, themeOf } from "../lib/invite";
+
+  const open = document.querySelector<HTMLAnchorElement>("[data-open]");
+  const sections = document.querySelectorAll<HTMLElement>("[data-when]");
+  const colour = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+
+  /**
+   * Whether to try the app without being asked. Only on a phone: elsewhere
+   * there is no app to open. Not in Firefox, which leaves the page for an
+   * error when no app answers.
+   */
+  const phone = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) && !/Firefox\//.test(navigator.userAgent);
+
+  function show(first: boolean): void {
+    const found = read(window.location.hash);
+    for (const section of sections) {
+      section.hidden = section.dataset.when !== found.is;
+    }
+
+    if (found.is === "invite") {
+      document.documentElement.dataset.theme = themeOf(found.join.invite);
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    colour?.setAttribute("content", getComputedStyle(document.documentElement).getPropertyValue("--background").trim());
+
+    if (!first) {
+      // The link changed under the page: say so to a screen reader.
+      document.querySelector<HTMLElement>(`[data-when="${found.is}"] h1`)?.focus();
+    }
+
+    if (open === null) {
+      return;
+    }
+    if (found.is !== "invite") {
+      open.removeAttribute("href");
+      return;
+    }
+    const link = appLink(found.join);
+    open.href = link;
+    if (phone) {
+      window.location.href = link;
+    }
+  }
+
+  show(true);
+  window.addEventListener("hashchange", () => show(false));
+</script>
+
+<style>
+  .join {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-l);
+    padding-block: var(--space-l) var(--space-xl);
+  }
+
+  .logo {
+    border-radius: 1.25rem;
+    box-shadow: 0 1rem 2rem -0.75rem rgb(0 0 0 / 60%);
+  }
+
+  h1 {
+    font-size: clamp(2rem, 8vw, 3rem);
+  }
+
+  h1:focus {
+    outline: none;
+  }
+
+  h2 {
+    font-size: 1.25rem;
+  }
+
+  .open {
+    width: 100%;
+    max-width: 26rem;
+  }
+
+  .later {
+    padding-top: var(--space-l);
+    border-top: 1px solid var(--line);
+  }
+</style>

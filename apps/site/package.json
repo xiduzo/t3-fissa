@@ -1,0 +1,26 @@
+{
+  "name": "site",
+  "version": "5.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check-types": "astro check",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "cards": "node scripts/cards.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "astro": "^7.5.4"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@expo-google-fonts/inter": "^0.4.3",
+    "@types/node": "^26.0.0",
+    "opentype.js": "^2.0.2",
+    "sharp": "^0.35.6",
+    "typescript": "~6.0.3"
+  }
+}

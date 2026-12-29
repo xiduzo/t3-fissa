@@ -1,0 +1,67 @@
+---
+import { getImage } from "astro:assets";
+
+import icon from "../../../native/assets/images/icon.png";
+import { href } from "../lib/paths";
+import { name } from "../lib/site";
+
+const logo = await getImage({ src: icon, width: 72, height: 72, format: "png" });
+---
+
+<header class="wrap header">
+  <a class="brand" href={href("/")} aria-label={`${name}, home`}>
+    <img src={logo.src} alt="" width="36" height="36" />
+    <span>{name}</span>
+  </a>
+  <nav aria-label="Site">
+    <ul class="links">
+      <li><a href={`${href("/")}#how`}>How it works</a></li>
+      <li><a href={href("/privacy")}>Privacy</a></li>
+    </ul>
+  </nav>
+</header>
+
+<style>
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-m);
+    padding-block: var(--space-l);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    text-decoration: none;
+  }
+
+  .brand img {
+    border-radius: var(--radius-s);
+  }
+
+  .links {
+    display: flex;
+    gap: var(--space-xs);
+  }
+
+  .links a {
+    display: block;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.5rem;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .links a:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
+</style>

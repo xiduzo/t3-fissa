@@ -1,0 +1,201 @@
+---
+import Queue from "../components/Queue.astro";
+import StoreButtons from "../components/StoreButtons.astro";
+import Page from "../layouts/Page.astro";
+import { href } from "../lib/paths";
+import { description, name } from "../lib/site";
+
+const steps = [
+  {
+    title: "Start a fissa",
+    body: "Connect Spotify, pick a playlist to start from and choose the speaker.",
+  },
+  {
+    title: "Friends join in the room",
+    body: "They scan your QR code or open your link. Fissas on the same Wi-Fi also show up in the app. Nobody makes an account.",
+  },
+  {
+    title: "Add and vote",
+    body: "Everyone adds songs and votes them up or down. Each song shows who added it.",
+  },
+  {
+    title: "The top song plays",
+    body: "When a song ends, the one with the highest score is next.",
+  },
+];
+
+const needs = [
+  {
+    title: "The app on each phone",
+    body: "For iPhone and Android. Voting needs nothing else. To add songs, sign in with your own Spotify account.",
+  },
+  {
+    title: "One Spotify Premium account",
+    body: "The host's. It plays the music on the speaker the host picks.",
+  },
+  {
+    title: "One room, one Wi-Fi",
+    body: "The phones keep the party between them, so they have to be on the same Wi-Fi.",
+  },
+];
+---
+
+<Page title={`${name}: a shared Spotify queue for your party`} description={description} path="/">
+  <section class="wrap hero">
+    <div class="stack stack-l words">
+      <h1>The room picks the next song</h1>
+      <p class="lead">
+        {name} is a shared Spotify queue for a party. Everyone in the room adds songs and votes. The song with the highest
+        score plays next.
+      </p>
+      <StoreButtons />
+    </div>
+    <Queue />
+  </section>
+
+  <section class="wrap section" id="how" aria-labelledby="how-title">
+    <div class="stack stack-l">
+      <h2 id="how-title">How a night works</h2>
+      <ol class="steps">
+        {
+          steps.map((step, at) => (
+            <li class="card step">
+              <span class="number" aria-hidden="true">
+                {at + 1}
+              </span>
+              <div class="stack">
+                <h3>{step.title}</h3>
+                <p class="muted">{step.body}</p>
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </section>
+
+  <section class="wrap section" id="need" aria-labelledby="need-title">
+    <div class="stack stack-l">
+      <h2 id="need-title">What you need</h2>
+      <ul class="needs">
+        {
+          needs.map((need) => (
+            <li class="stack need">
+              <h3>{need.title}</h3>
+              <p class="muted">{need.body}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+  </section>
+
+  <section class="wrap section" aria-labelledby="room-title">
+    <div class="card card-light stack room">
+      <h2 id="room-title">The party stays in the room</h2>
+      <p class="muted">
+        {name} has no server and no accounts. The phones in the room hold the queue and the votes between them. Your Spotify
+        sign-in stays on your own phone.
+      </p>
+      <p><a href={href("/privacy")}>Read what that means for your privacy</a></p>
+    </div>
+  </section>
+
+  <section class="wrap section" aria-labelledby="get-title">
+    <div class="stack stack-l">
+      <h2 id="get-title">Get {name}</h2>
+      <StoreButtons />
+    </div>
+  </section>
+</Page>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xl);
+    justify-items: start;
+    padding-block: var(--space-l) var(--space-xl);
+  }
+
+  @media (min-width: 56rem) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: var(--space-xxl);
+      padding-block: var(--space-xxl);
+    }
+  }
+
+  .words {
+    width: 100%;
+  }
+
+  .steps {
+    display: grid;
+    gap: var(--space-m);
+  }
+
+  @media (min-width: 40rem) {
+    .steps {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .step {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-m);
+  }
+
+  .number {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 0.9375rem;
+    font-weight: 700;
+  }
+
+  .step .stack,
+  .need {
+    gap: var(--space-s);
+  }
+
+  .needs {
+    display: grid;
+    gap: var(--space-l);
+  }
+
+  .need {
+    padding-top: var(--space-l);
+    border-top: 1px solid var(--line);
+  }
+
+  @media (min-width: 48rem) {
+    .needs {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  .room {
+    padding: var(--space-l);
+  }
+
+  .room p {
+    max-width: 38rem;
+  }
+
+  .room a {
+    font-weight: 700;
+  }
+
+  @media (min-width: 48rem) {
+    .room {
+      padding: var(--space-xl);
+    }
+  }
+</style>

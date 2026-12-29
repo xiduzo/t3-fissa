@@ -1,0 +1,233 @@
+---
+// A drawing of the app's queue screen: what plays, then what comes next.
+// The songs and the people are made up.
+
+interface Row {
+  song: string;
+  by: string;
+  score: string;
+  cover: "red" | "green" | "blue" | "sun";
+  vote?: "up" | "down";
+  own?: boolean;
+}
+
+const rows: Row[] = [
+  { song: "One More Song", by: "Late Bus · Sam", score: "+5", cover: "green", vote: "up" },
+  { song: "Balcony Weather", by: "yours · in about 7 min", score: "+3", cover: "blue", own: true },
+  { song: "Who Put This On", by: "DJ Uncle · Jip", score: "−1", cover: "sun", vote: "down" },
+];
+---
+
+<figure
+  class="queue"
+  role="img"
+  aria-label="The queue in Fissa. One song is playing. Three songs wait, each with the name of who added it and a score: plus 5, plus 3 and minus 1. The highest plays next."
+>
+  <div class="now">
+    <span class="cover big"></span>
+    <div class="lines">
+      <span class="label">Playing now</span>
+      <span class="playing">Kitchen at 2 a.m.</span>
+      <span class="by">The Neighbours · Mila</span>
+      <span class="progress"><span></span></span>
+    </div>
+  </div>
+  <p class="next">Up next</p>
+  <ul class="rows">
+    {
+      rows.map((row) => (
+        <li class:list={["row", { own: row.own }]}>
+          <span class:list={["cover", row.cover]} />
+          <span class="lines">
+            <span class="song">{row.song}</span>
+            <span class="by">{row.by}</span>
+          </span>
+          <span class="votes">
+            <svg class:list={["arrow", { mine: row.vote === "up" }]} viewBox="0 0 16 16" width="16" height="16">
+              <path d="M8 3.5v9M4 7l4-3.5L12 7" />
+            </svg>
+            <span class="score">{row.score}</span>
+            <svg class:list={["arrow", { mine: row.vote === "down" }]} viewBox="0 0 16 16" width="16" height="16">
+              <path d="M8 12.5v-9M4 9l4 3.5L12 9" />
+            </svg>
+          </span>
+        </li>
+      ))
+    }
+  </ul>
+</figure>
+
+<style>
+  .queue {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-m);
+    width: 100%;
+    max-width: 24.375rem;
+    padding: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 2rem;
+    background: color-mix(in srgb, var(--background) 91%, var(--accent));
+    box-shadow: 0 2rem 4rem -1.5rem rgb(0 0 0 / 60%);
+  }
+
+  .now {
+    display: flex;
+    align-items: center;
+    gap: var(--space-m);
+    padding: var(--space-m);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xxl);
+    background: var(--surface);
+  }
+
+  .cover {
+    flex: none;
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--radius-s);
+    background: var(--gradient);
+  }
+
+  .cover.big {
+    width: 5.5rem;
+    height: 5.5rem;
+    border-radius: 1.25rem;
+    box-shadow: 0 0.75rem 1.5rem -0.5rem rgb(0 0 0 / 55%);
+  }
+
+  .cover.red {
+    background: linear-gradient(135deg, #ff5f5f, #ff995f);
+  }
+
+  .cover.green {
+    background: linear-gradient(135deg, #5fff95, #5fffec);
+  }
+
+  .cover.blue {
+    background: linear-gradient(135deg, #5fb2ff, #18fff1);
+  }
+
+  .cover.sun {
+    background: linear-gradient(135deg, #ffad33, #dfff5f);
+  }
+
+  .lines {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+  }
+
+  .label {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .playing {
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .song {
+    overflow: hidden;
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .by {
+    overflow: hidden;
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .progress {
+    height: 0.25rem;
+    margin-top: var(--space-s);
+    overflow: hidden;
+    border-radius: var(--radius-pill);
+    background: var(--raised);
+  }
+
+  .progress span {
+    display: block;
+    width: 62%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent);
+  }
+
+  .next {
+    padding-inline: var(--space-s);
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: var(--space-s);
+    border: 1px solid transparent;
+    border-radius: var(--radius-l);
+  }
+
+  .row.own {
+    border-color: var(--tint-line);
+    background: var(--tint);
+  }
+
+  .row.own .by {
+    color: var(--accent);
+  }
+
+  .votes {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .score {
+    min-width: 1.5rem;
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+
+  .arrow {
+    box-sizing: content-box;
+    padding: 0.3125rem;
+    border-radius: 50%;
+    background: var(--raised);
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .arrow.mine {
+    background: var(--accent);
+    stroke: var(--on-accent);
+  }
+</style>
