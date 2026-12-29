@@ -131,9 +131,11 @@ fn a_spend_that_cannot_work_is_refused_before_it_is_sent() {
     let (host, guest) = host_and_guest();
     host.add(song("hosts")).expect("a track is added");
     guest.add(song("guests")).expect("a track is added");
-    eventually(&guest, "the guest sees both tracks", |view| {
-        view.queue.len() == 2
-    });
+    for (app, who) in [(&guest, "the guest"), (&host, "the host")] {
+        eventually(app, &format!("{who} sees both tracks"), |view| {
+            view.queue.len() == 2
+        });
+    }
 
     assert_eq!(code(guest.spend(Buy::Boost, None)), "no-track");
     assert_eq!(
