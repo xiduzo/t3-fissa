@@ -124,6 +124,7 @@ async fn search_asks_for_tracks_and_reads_them() {
         .and(query_param("q", "never gonna"))
         .and(query_param("type", "track"))
         .and(query_param("limit", "10"))
+        .and(query_param("market", "from_token"))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({ "tracks": { "items": [track_json()], "total": 1 } })),
@@ -150,10 +151,35 @@ async fn search_asks_for_tracks_and_reads_them() {
 }
 
 #[tokio::test]
+async fn search_leaves_out_what_the_account_cannot_play() {
+    let (server, client) = spotify().await;
+    let mut elsewhere = track_json();
+    elsewhere["id"] = json!("not-in-this-country");
+    elsewhere["is_playable"] = json!(false);
+    elsewhere["restrictions"] = json!({ "reason": "market" });
+    let mut here = track_json();
+    here["is_playable"] = json!(true);
+    Mock::given(method("GET"))
+        .and(path("/search"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "tracks": { "items": [elsewhere, here], "total": 2 } })),
+        )
+        .mount(&server)
+        .await;
+
+    let found = client.search("never").await.expect("Spotify answered");
+
+    let ids: Vec<_> = found.into_iter().map(|track| track.id).collect();
+    assert_eq!(ids, vec![song()]);
+}
+
+#[tokio::test]
 async fn a_track_is_looked_up_by_id() {
     let (server, client) = spotify().await;
     Mock::given(method("GET"))
         .and(path(format!("/tracks/{SONG}")))
+        .and(query_param("market", "from_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(track_json()))
         .mount(&server)
         .await;
@@ -183,6 +209,7 @@ async fn playback_names_a_replaced_track_by_the_id_that_was_asked_for() {
     item["linked_from"] = json!({ "id": SONG, "type": "track" });
     Mock::given(method("GET"))
         .and(path("/me/player"))
+        .and(query_param("market", "from_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "is_playing": true,
             "progress_ms": 1_000,
@@ -326,6 +353,29 @@ async fn a_dead_refresh_token_means_signing_in_again() {
     assert!(matches!(error, Error::SignedOut), "{error:?}");
 }
 
+/// Spotify answers 400 for a wrong client id too. That is the app's fault,
+/// and signing in again would not help.
+#[tokio::test]
+async fn a_refresh_spotify_rejects_for_another_reason_keeps_the_sign_in() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/token"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_client" })),
+        )
+        .mount(&server)
+        .await;
+
+    let error = refresh_at(&server.uri(), "app", "old")
+        .await
+        .expect_err("Spotify refused");
+
+    assert!(
+        matches!(error, Error::Unexpected(StatusCode::BAD_REQUEST)),
+        "{error:?}"
+    );
+}
+
 /// Talks to the real Spotify, so it is not part of the gates. Run it by hand
 /// after touching the TLS set-up: `cargo test -- --ignored`.
 #[tokio::test]
@@ -431,11 +481,15 @@ async fn playlists_are_read_with_their_cover_and_size() {
 #[tokio::test]
 async fn a_playlist_gives_its_tracks_and_leaves_out_what_cannot_be_queued() {
     let (server, client) = spotify().await;
+    let mut unplayable = track_json();
+    unplayable["is_playable"] = json!(false);
     Mock::given(method("GET"))
         .and(path("/playlists/p1/items"))
+        .and(query_param("market", "from_token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "items": [
                 { "item": track_json() },
+                { "item": unplayable },
                 { "item": null },
                 { "item": { "id": null, "name": "A local file", "duration_ms": 1 } },
                 // What Spotify called it until February 2026.

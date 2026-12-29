@@ -44,6 +44,13 @@ fn https() -> reqwest::Client {
 /// Spotify returns at most this many search results per request.
 pub const SEARCH_LIMIT: u8 = 10;
 
+/// Asks Spotify to answer for the country of the account that is signed in.
+/// With a market Spotify says whether a track can be played there
+/// (`is_playable`), and puts a recording that can in the place of one that
+/// cannot, naming the one that was asked for in `linked_from`. Without one it
+/// does neither.
+const MARKET: (&str, &str) = ("market", "from_token");
+
 #[derive(Debug, Error)]
 pub enum Error {
     /// The access token has expired or was revoked. Refresh it and try again.
@@ -164,7 +171,9 @@ impl Spotify {
     ///
     /// See [`Error`].
     pub async fn track(&self, id: &TrackId) -> Result<Track, Error> {
-        let request = self.request(Method::GET, &format!("/tracks/{}", id.0));
+        let request = self
+            .request(Method::GET, &format!("/tracks/{}", id.0))
+            .query(&[MARKET]);
         // On this endpoint a 404 is an unknown track, not a missing device.
         let response = answered(request.send().await?)
             .await
@@ -176,8 +185,8 @@ impl Spotify {
         Ok(track.into())
     }
 
-    /// Searches for tracks. A member without a Spotify account searches
-    /// through a member who has one.
+    /// Searches for tracks the account can play. A member without a Spotify
+    /// account searches through a member who has one.
     ///
     /// # Errors
     ///
@@ -187,9 +196,16 @@ impl Spotify {
             ("q", query),
             ("type", "track"),
             ("limit", &SEARCH_LIMIT.to_string()),
+            MARKET,
         ]);
         let found: wire::Search = answered(request.send().await?).await?.json().await?;
-        Ok(found.tracks.items.into_iter().map(Into::into).collect())
+        Ok(found
+            .tracks
+            .items
+            .into_iter()
+            .filter(wire::Track::playable)
+            .map(Into::into)
+            .collect())
     }
 
     /// Starts a track now, on `device` or on the active one.
@@ -249,7 +265,8 @@ impl Spotify {
     ///
     /// See [`Error`].
     pub async fn playback(&self) -> Result<Option<Playback>, Error> {
-        let response = answered(self.request(Method::GET, "/me/player").send().await?).await?;
+        let request = self.request(Method::GET, "/me/player").query(&[MARKET]);
+        let response = answered(request.send().await?).await?;
         if response.status() == StatusCode::NO_CONTENT {
             return Ok(None);
         }
@@ -306,8 +323,8 @@ impl Spotify {
         Ok(page.items.into_iter().flatten().map(Into::into).collect())
     }
 
-    /// The first tracks of a playlist. Episodes and local files are left
-    /// out: they cannot be queued.
+    /// The first tracks of a playlist. Episodes, local files and tracks the
+    /// account cannot play are left out: they cannot be queued.
     ///
     /// # Errors
     ///
@@ -315,7 +332,7 @@ impl Spotify {
     pub async fn playlist_tracks(&self, playlist: &str) -> Result<Vec<Track>, Error> {
         let request = self
             .request(Method::GET, &format!("/playlists/{playlist}/items"))
-            .query(&[("limit", "50")]);
+            .query(&[("limit", "50"), MARKET]);
         let page: wire::Entries = answered(request.send().await?)
             .await
             .map_err(|error| match error {
@@ -327,7 +344,9 @@ impl Spotify {
         Ok(page
             .items
             .into_iter()
-            .filter_map(|entry| entry.item.or(entry.track)?.try_into().ok())
+            .filter_map(|entry| entry.item.or(entry.track))
+            .filter(wire::Loose::playable)
+            .filter_map(|track| track.try_into().ok())
             .collect())
     }
 
@@ -341,7 +360,12 @@ impl Spotify {
             .request(Method::GET, "/me/top/tracks")
             .query(&[("limit", "20"), ("time_range", "short_term")]);
         let page: wire::Page = answered(request.send().await?).await?.json().await?;
-        Ok(page.items.into_iter().map(Into::into).collect())
+        Ok(page
+            .items
+            .into_iter()
+            .filter(wire::Track::playable)
+            .map(Into::into)
+            .collect())
     }
 
     /// The speakers this account can play on.
@@ -377,9 +401,16 @@ async fn refresh_at(accounts: &str, client_id: &str, refresh_token: &str) -> Res
         ])
         .send()
         .await?;
-    // Spotify answers a bad refresh token with 400 `invalid_grant`.
+    // Spotify answers 400 `invalid_grant` for a refresh token that expired
+    // (they last 180 days), was revoked or was already traded for a new one.
+    // Any other 400 is about the app, and signing in again would not help.
     if response.status() == StatusCode::BAD_REQUEST {
-        return Err(Error::SignedOut);
+        let refused: wire::Refused = response.json().await.unwrap_or_default();
+        return Err(if refused.error == "invalid_grant" {
+            Error::SignedOut
+        } else {
+            Error::Unexpected(StatusCode::BAD_REQUEST)
+        });
     }
     Ok(answered(response).await?.json().await?)
 }
@@ -423,6 +454,23 @@ mod wire {
         album: Option<Album>,
         #[serde(default)]
         explicit: bool,
+        /// Only sent when a market was asked for.
+        #[serde(default)]
+        is_playable: Option<bool>,
+    }
+
+    impl Track {
+        /// Whether the account can play it, as far as Spotify said.
+        pub(super) fn playable(&self) -> bool {
+            self.is_playable != Some(false)
+        }
+    }
+
+    /// What the token endpoint answers when it refuses.
+    #[derive(Default, Deserialize)]
+    pub(super) struct Refused {
+        #[serde(default)]
+        pub(super) error: String,
     }
 
     /// An entry of a playlist. A local file has no id, and an entry whose
@@ -446,6 +494,14 @@ mod wire {
         album: Option<Album>,
         #[serde(default)]
         explicit: bool,
+        #[serde(default)]
+        is_playable: Option<bool>,
+    }
+
+    impl Loose {
+        pub(super) fn playable(&self) -> bool {
+            self.is_playable != Some(false)
+        }
     }
 
     impl TryFrom<Loose> for super::Track {
@@ -459,6 +515,7 @@ mod wire {
                 duration_ms: loose.duration_ms.ok_or(())?,
                 album: loose.album,
                 explicit: loose.explicit,
+                is_playable: loose.is_playable,
             }
             .into())
         }
