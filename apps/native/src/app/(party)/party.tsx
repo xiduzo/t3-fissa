@@ -1,7 +1,7 @@
 import { Redirect, router } from "expo-router";
 import * as fissa from "fissa-node";
 import { useState } from "react";
-import { FlatList, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { FlatList, ScrollView, StyleSheet, View } from "react-native";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
@@ -20,11 +20,12 @@ import { duelComing, spendRefusal } from "@/components/points/words";
 import { QueueRow } from "@/components/QueueRow";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text } from "@/components/Text";
 import { personName, queueLength, until, useNow } from "@/lib/format";
 import { act, useParty } from "@/lib/party";
 import { playHere, signIn } from "@/lib/spotify";
-import { radius, space, WIDE } from "@/lib/theme";
+import { radius, space, useWide } from "@/lib/theme";
 
 const NO_SONGS_OUT: readonly fissa.VotedOut[] = [];
 /** How long a sheet takes to fade away. */
@@ -33,7 +34,8 @@ const SHEET_CLOSES_MS = 350;
 /** The Queue tab: what plays, what comes next, and the votes. */
 export default function Party() {
   const party = useParty();
-  const { width } = useWindowDimensions();
+  // On a tablet the queue stands beside what plays.
+  const wide = useWide();
   // For "in about 5 min" and for news that expires: no need to tick each second.
   const now = useNow(15_000);
   const [problem, setProblem] = useState<string | null>(null);
@@ -64,13 +66,15 @@ export default function Party() {
     act(() => fissa.duelVote(duel, track)).catch((error: unknown) => setPickProblem(spendRefusal(error)));
   };
 
-  const wide = width >= WIDE;
   const playing = party.nowPlaying;
   const queue = party.queue;
   const openedAt = opened === null ? -1 : queue.findIndex((waiting) => waiting.track.id === opened);
   const openedSong = queue[openedAt] ?? null;
   const duel = party.duels.open;
   const coming = party.duels.coming === null ? null : duelComing(party.duels.coming, playing !== null);
+  // The card of what plays carries Spotify's logo and link. When it is not
+  // on the screen, the queue carries them.
+  const credited = playing !== null && party.playerStopped === null && duel === null && decided === null;
 
   const news = (
     <>
@@ -165,6 +169,7 @@ export default function Party() {
           {news}
           {!wide && stage}
           {upNext}
+          {queue.length > 0 && !credited && <SpotifyLink />}
         </View>
       }
       renderItem={({ item, index }) => (
@@ -189,7 +194,7 @@ export default function Party() {
   );
 
   return (
-    <Screen gap={space.m} tabbed>
+    <Screen gap={space.m} tabbed wide={wide}>
       <PartyHeader onPeople={() => router.push("/people")} onPoints={() => router.push("/points")} party={party} />
       {wide ? (
         <View style={styles.columns}>

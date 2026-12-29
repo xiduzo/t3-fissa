@@ -30,6 +30,11 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
       </p>
     </div>
 
+    <p>
+      This page is {name}'s privacy policy. What {name} collects about you, and what it does with it, is what this page
+      says and nothing more. <a href={href("/terms")}>The terms of use</a> are the other half of the agreement.
+    </p>
+
     <h2 id="you">Who you are in a fissa</h2>
     <p>
       You don't make an account. The first time you open the app, it makes a key on your phone and keeps it there, in the
@@ -37,7 +42,9 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
       yours.
     </p>
     <p>
-      You choose the name. If you connect Spotify first, the app takes the name and the picture of your Spotify profile.
+      You choose the name. If you connect Spotify, the app takes the picture of your Spotify profile, and its name when
+      you have not said one yourself. It notes on your phone that the name came from Spotify, so that it can take the
+      name off again when you disconnect.
     </p>
 
     <h2 id="party">What the phones in a fissa share</h2>
@@ -55,7 +62,13 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
     </ul>
     <p>
       Your phone signs each of these with your key, so nobody else in the fissa can add or vote in your name. Phones
-      that talk to each other this way can see each other's address on the network.
+      that talk to each other this way can see each other's address on the network, and keep it.
+    </p>
+    <p>
+      Without Spotify of your own you can still search. What you type then goes to the other phones in the fissa. One
+      that has Spotify looks it up on its owner's account and sends back what it found. The phones forget a search
+      within a minute, and it never becomes part of what the fissa keeps. If you have Spotify, your phone does the same
+      for the others, and Spotify sees those searches as yours.
     </p>
 
     <h2 id="wifi">What the Wi-Fi can see</h2>
@@ -85,13 +98,17 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
     </p>
     <p>
       Covers and profile pictures are loaded from Spotify. What Spotify does with what it learns is in
-      <a href="https://www.spotify.com/legal/privacy-policy/">Spotify's privacy policy</a>. To take {name}'s access away,
-      remove it under <a href="https://www.spotify.com/account/apps/">Apps in your Spotify account</a>.
+      <a href="https://www.spotify.com/legal/privacy-policy/">Spotify's privacy policy</a>.
+    </p>
+    <p>
+      The maker of {name}, not Spotify, answers for what {name} does with what it gets from your Spotify account. How to
+      disconnect your account is under <a href="#delete">Keeping and deleting</a>.
     </p>
 
     <h2 id="phone">What the app asks of your phone</h2>
     <ul>
       <li><strong>The local network</strong>, to find the other phones on the Wi-Fi. An iPhone asks you once.</li>
+      <li><strong>Bluetooth</strong>, to reach the phones at the party that are not on your Wi-Fi.</li>
       <li>
         <strong>The camera</strong>, when you scan an invite's QR code. The picture is read on your phone and is not kept
         or sent.
@@ -108,10 +125,21 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
       it crashes. Those numbers come without your name.
     </p>
 
+    <h2 id="cookies">Cookies</h2>
+    <p>
+      {name} uses no cookies: not in the app and not on this website. It lets nobody else place cookies either, so there
+      is nothing of ours to switch off.
+    </p>
+    <p>
+      One page is not ours. You sign in to Spotify on Spotify's own page, in your phone's browser, and Spotify sets its
+      own cookies there. <a href="https://www.spotify.com/legal/cookies-policy/">Spotify's cookie policy</a> says which,
+      and your browser's settings let you remove them.
+    </p>
+
     <h2 id="site">This website</h2>
     <p>
-      The site sets no cookies, keeps nothing in your browser and has no analytics. It loads no fonts, scripts or pictures
-      from other sites.
+      The site keeps nothing in your browser and has no analytics. It loads no fonts, scripts or pictures from other
+      sites.
     </p>
     <p>
       The pages are hosted on GitHub Pages. GitHub gets what every web server gets when you open a page, such as your IP
@@ -127,25 +155,46 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
     </p>
 
     <h2 id="delete">Keeping and deleting</h2>
-    <p>A fissa is kept on the phones that were in it. There is no copy anywhere else.</p>
+    <p>
+      A fissa is kept on the phones that are in it, and no longer than they need it. There is no copy anywhere else.
+    </p>
     <ul>
       <li>
         <strong>Leave the fissa.</strong> The others no longer see you as there. You can take the songs you added out of
-        the queue as you go.
+        the queue as you go. When you leave, or close the recap of a fissa that ended, the app deletes what the fissa
+        held from your phone: the songs, the names and pictures of the others, the votes and the points. Your phone
+        keeps one line about that fissa: how many things you did there, and a code that names no song and no person. It
+        needs that line if you join the same fissa again.
       </li>
       <li>
-        <strong>Sign out of Spotify.</strong> Do it in the app and the app forgets its token. Or remove {name} under
-        <a href="https://www.spotify.com/account/apps/">Apps in your Spotify account</a>, and the token stops working.
+        <strong>Or never leave.</strong> Then the app deletes the fissa by itself, the next time it starts 30 days or
+        more after the last thing happened in that fissa. The recap of a fissa that ended stays that long at most.
       </li>
       <li>
-        <strong>Remove the app.</strong> That deletes what {name} keeps on your phone: your name and the fissas you
-        were in. An iPhone can keep your key and your Spotify sign-in in its keychain, for when you install the app
-        again. Sign out of Spotify first if you don't want that.
+        <strong>Disconnect Spotify.</strong> In a fissa: Settings, then Spotify, then Sign out. On the home screen: the
+        button with the person, then Sign out of Spotify. At once the app deletes its token, takes your Spotify picture
+        off how you are shown and asks Spotify for nothing more. A name that came from your Spotify profile goes too:
+        the others then see you as "Someone" until you say a name. A name you typed yourself stays until you change it.
+        The fissa you are in keeps the name and picture you had in it, on your phone and on the others, for as long as
+        each phone keeps the fissa: see below.
+      </li>
+      <li>
+        <strong>Or take the access away at Spotify.</strong> Remove {name} under
+        <a href="https://www.spotify.com/account/apps/">Apps in your Spotify account</a>. The token stops working. When
+        the app next asks Spotify for a new one, which it does about once an hour while it is open, it deletes the token
+        and takes your Spotify picture, and a name that came from Spotify, off in the same way.
+      </li>
+      <li>
+        <strong>Remove the app.</strong> Until you do, your phone keeps your key, the name you go by, the network
+        addresses of the phones it met and the one line for each fissa you left. Removing the app deletes all of that,
+        and the fissa you are in. An iPhone can keep your key, your Spotify sign-in and a name it took from Spotify in its keychain,
+        for when you install the app again. Sign out of Spotify first if you don't want that.
       </li>
     </ul>
     <p>
-      What you already shared in a fissa stays on the other phones that were in it, until their owners remove the app.
-      Nobody can delete it from there for you, the maker included: there is no server to reach those phones through.
+      Leaving deletes a fissa from your phone only. What you did there (your name and picture, the songs you added,
+      your votes) stays on each of the other phones until it leaves the fissa, or until its app deletes the fissa after
+      the 30 days. Nobody can delete it from there for you, the maker included: there is no server to reach those phones through.
     </p>
 
     <h2 id="before">Version 4 and earlier</h2>

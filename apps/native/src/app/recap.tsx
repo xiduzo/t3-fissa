@@ -5,18 +5,16 @@ import * as fissa from "fissa-node";
 import { StyleSheet, View } from "react-native";
 
 import { Button } from "@/components/Button";
-import { Cover } from "@/components/Cover";
 import { EmptyState } from "@/components/EmptyState";
 import { Column } from "@/components/host/Column";
-import { dayOf, signed } from "@/components/host/words";
-import { Badge } from "@/components/Pill";
+import { WonTheRoom } from "@/components/host/WonTheRoom";
+import { dayOf } from "@/components/host/words";
 import { Screen } from "@/components/Screen";
 import { Skeleton } from "@/components/Skeleton";
 import { Text, Title } from "@/components/Text";
 import { askThen } from "@/lib/ask";
-import { partyName, personName, timeOfDay } from "@/lib/format";
+import { partyName, timeOfDay } from "@/lib/format";
 import { useParty } from "@/lib/party";
-import { font } from "@/lib/theme";
 
 /** How many of the night's best songs the recap lists. */
 const TOP = 10;
@@ -105,37 +103,7 @@ export default function RecapScreen() {
               <Stat amount={recap.votes} many="votes" one="vote" />
             </View>
 
-            {top.length > 0 && (
-              <View style={styles.list}>
-                <Text accessibilityRole="header" variant="heading" style={styles.regular}>
-                  Won the room
-                </Text>
-                {top.map(({ track, score, addedByName }) => (
-                  <View
-                    accessible
-                    accessibilityLabel={`${track.name} by ${track.artists.join(", ")}, ${signed(score)} votes, added by ${personName(addedByName)}`}
-                    key={track.id}
-                    style={styles.song}
-                  >
-                    <Cover size={80} uri={track.image} />
-                    <View style={styles.text}>
-                      <Text numberOfLines={1} variant="subhead">
-                        {track.name}
-                      </Text>
-                      <Text numberOfLines={1} tone="muted" variant="small">
-                        {track.artists.join(", ")}
-                      </Text>
-                      <View style={styles.by}>
-                        <Badge value={signed(score)} />
-                        <Text numberOfLines={1} tone="muted" variant="small" style={styles.fill}>
-                          by {personName(addedByName)}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
+            <WonTheRoom top={top} />
           </>
         )}
       </Column>
@@ -148,10 +116,4 @@ const styles = StyleSheet.create({
   stats: { flexDirection: "row" },
   stat: { flex: 1, gap: 2 },
   number: { fontVariant: ["tabular-nums"] },
-  list: { gap: 14 },
-  song: { flexDirection: "row", alignItems: "center", gap: 16 },
-  text: { flex: 1, gap: 6 },
-  by: { flexDirection: "row", alignItems: "center", gap: 8 },
-  fill: { flex: 1 },
-  regular: { fontFamily: font.regular },
 });

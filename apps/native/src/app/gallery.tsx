@@ -1,10 +1,11 @@
 // Every primitive in its states, for checking the design system by eye.
 // Open it with the link com.fissa://gallery. Not part of any flow.
 
-import { useLocalSearchParams } from "expo-router";
-import type { Playing, Waiting } from "fissa-node";
-import { type ReactNode, useState } from "react";
-import { View } from "react-native";
+import { FieldGroup, Host, ListItem } from "@expo/ui";
+import { type Href, router, useLocalSearchParams } from "expo-router";
+import type { Duel, Playing, Playlist, Recap, Track, Waiting } from "fissa-node";
+import { type ReactNode, useEffect, useState } from "react";
+import { Image, View } from "react-native";
 
 import { Avatar, AvatarStack } from "@/components/Avatar";
 import { Banner } from "@/components/Banner";
@@ -12,10 +13,22 @@ import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Cover } from "@/components/Cover";
 import { EmptyState } from "@/components/EmptyState";
+import { Explicit, SongName } from "@/components/Explicit";
+import { clearList, rowFill } from "@/components/formLook";
+import { Glyph } from "@/components/Glyph";
+import { WonTheRoom } from "@/components/host/WonTheRoom";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
+import { Legal } from "@/components/Legal";
 import { NowPlaying } from "@/components/NowPlaying";
+import { NextRace } from "@/components/party/NextRace";
+import { SongRow } from "@/components/party/SongRow";
+import { type Looked, SongSheet } from "@/components/party/SongSheet";
+import { TrackSheet } from "@/components/party/TrackSheet";
+import { YourSong } from "@/components/party/YourSong";
 import { Badge, Pill } from "@/components/Pill";
+import { DuelResult } from "@/components/points/DuelResult";
+import { DuelStage } from "@/components/points/DuelStage";
 import { ProgressBar } from "@/components/ProgressBar";
 import { QueueRow } from "@/components/QueueRow";
 import { Row } from "@/components/Row";
@@ -23,20 +36,28 @@ import { Screen } from "@/components/Screen";
 import { Segmented } from "@/components/Segmented";
 import { Sheet } from "@/components/Sheet";
 import { Skeleton } from "@/components/Skeleton";
+import { SpotifyLink } from "@/components/SpotifyLink";
+import { NearbyCard } from "@/components/start/NearbyCard";
+import { PlaylistPicker } from "@/components/start/PlaylistPicker";
+import { SongChoice } from "@/components/start/SongChoice";
 import { Stepper } from "@/components/Stepper";
 import { Text, Title } from "@/components/Text";
 import { Toggle } from "@/components/Toggle";
+import { openPage, privacyPage, termsPage } from "@/lib/site";
 import { allColors, type TypeVariant, useColors } from "@/lib/theme";
 
 const nothing = () => undefined;
 
 const people = [{ name: "Noor" }, { name: "Ayo" }, { name: "Lise" }, { name: "Tim" }, { name: "Kai" }];
 
+/** A picture that is not from Spotify, for a cover that has one: the app's own icon. */
+const madeUpArt = Image.resolveAssetSource(require("../../assets/images/icon.png") as number)?.uri ?? null;
+
 const playing: Playing = {
   track: {
-    id: "padam",
-    name: "Padam Padam",
-    artists: ["Kylie Minogue"],
+    id: "velvet",
+    name: "Velvet Stairs",
+    artists: ["Mara Linde"],
     image: null,
     durationMs: 218_000,
     explicit: false,
@@ -60,6 +81,86 @@ function waiting(name: string, artist: string, score: number, myVote: Waiting["m
     boost: 0,
     tags: [],
     shieldedUntilMs: null,
+  };
+}
+
+// Made-up songs, artists and playlists for the states that show Spotify's
+// rules: the explicit mark, the logo and the link. None of it is on Spotify
+// by our doing, and none has a cover.
+function song(id: string, name: string, artist: string, explicit = false): Track {
+  return { id, name, artists: [artist], image: null, durationMs: 203_000, explicit };
+}
+
+const lanterns = song("made-up-1", "Paper Lanterns", "The Okapi Club", true);
+const bakery = song("made-up-2", "Midnight Bakery", "Ines Varga");
+const elevator = song("made-up-3", "Glass Elevator (Tomo's Very Long Rooftop Version)", "Tomo & the Tides", true);
+const tuesday = song("made-up-4", "Slow Tuesday", "Okapi Nights");
+
+const explicitPlaying: Playing = {
+  track: lanterns,
+  startedAtMs: Date.now() - 41_000,
+  durationMs: lanterns.durationMs,
+  skipped: false,
+  addedByName: "Lise",
+  addedByMe: false,
+};
+
+function waitingFor(track: Track, score: number, mine = false): Waiting {
+  return {
+    track,
+    addedBy: "",
+    addedByName: "Kai",
+    addedByMe: mine,
+    score,
+    myVote: null,
+    startsAtMs: Date.now() + 4 * 60_000,
+    boost: 0,
+    tags: [],
+    shieldedUntilMs: null,
+  };
+}
+
+// One object, not a new one on each draw: the track sheet keeps the last
+// song it was given and would see a new one every time.
+const sheetSong = waitingFor(elevator, 3);
+
+const madeUpPlaylists: Playlist[] = [
+  { id: "made-up-list-1", name: "Kitchen at midnight", image: null, tracks: 42 },
+  { id: "made-up-list-2", name: "Sunday slow", image: null, tracks: 1 },
+  { id: "made-up-list-3", name: "Okapi's road trip", image: null, tracks: 87 },
+];
+
+const madeUpTop: Recap["top"] = [
+  { track: lanterns, score: 9, addedByName: "Lise" },
+  { track: bakery, score: 6, addedByName: "Kai" },
+  { track: elevator, score: 4, addedByName: "" },
+];
+
+/** A duel between two made-up songs. `decided` is the one that the room picked. */
+function madeUpDuel(decided: boolean): Duel {
+  const now = Date.now();
+  return {
+    id: decided ? "made-up-duel-2" : "made-up-duel-1",
+    a: { track: lanterns, addedByName: "Lise", addedByMe: false, votes: decided ? 5 : 0, percent: decided ? 63 : 0 },
+    b: { track: bakery, addedByName: "Kai", addedByMe: true, votes: decided ? 3 : 0, percent: decided ? 37 : 0 },
+    openedAtMs: now,
+    // Long enough to look at: a real duel takes ten seconds.
+    closesAtMs: now + 10 * 60_000,
+    calledByName: "Kai",
+    myPick: null,
+    decided,
+    winner: decided ? lanterns.id : null,
+    closedAtMs: decided ? now : null,
+  };
+}
+
+function lookAt(track: Track): Looked {
+  return {
+    name: track.name,
+    image: track.image,
+    explicit: track.explicit,
+    second: `${track.artists.join(", ")} · 3:23`,
+    spotify: { track: track.id },
   };
 }
 
@@ -110,9 +211,34 @@ export default function Gallery() {
   const [skipAt, setSkipAt] = useState(-3);
   const [duels, setDuels] = useState(true);
   const [explicit, setExplicit] = useState(false);
-  const [sheet, setSheet] = useState<"light" | "dark" | null>(null);
+  // A simulator cannot be tapped from the command line either.
+  // `/gallery?only=sheets&open=light` (or `dark`) opens a sheet, and
+  // `/gallery?only=sheets&push=/invite` puts a screen over the gallery as a
+  // tap would, so a modal screen shows as the platform presents it.
+  const { open, push } = useLocalSearchParams<{ open?: string; push?: string }>();
+  const [sheet, setSheet] = useState<"light" | "dark" | null>(open === "light" || open === "dark" ? open : null);
   const [keep, setKeep] = useState(true);
   const color = useColors();
+  useEffect(() => {
+    if (push === undefined) return;
+    // A moment later, so that the gallery is on the screen first.
+    const later = setTimeout(() => router.push(push as Href), 1500);
+    return () => clearTimeout(later);
+  }, [push]);
+  const [looked, setLooked] = useState<Looked | null>(null);
+  const [trackSheet, setTrackSheet] = useState(false);
+  const [picked, setPicked] = useState<string | null>(lanterns.id);
+  const [list, setList] = useState<string | null>(null);
+  // Made once, so that their clocks do not start again on every draw.
+  const [openDuel] = useState(() => madeUpDuel(false));
+  const [decidedDuel] = useState(() => madeUpDuel(true));
+  // The last 80 seconds of a song: "Who plays next?" shows only then.
+  const [ending] = useState<Playing>(() => ({
+    ...explicitPlaying,
+    track: tuesday,
+    startedAtMs: Date.now() - (tuesday.durationMs - 80_000),
+    durationMs: tuesday.durationMs,
+  }));
 
   return (
     <Screen scroll gap={32}>
@@ -176,7 +302,7 @@ export default function Gallery() {
           <Cover uri={null} size={48} />
           <Cover uri={null} size={56} />
           <Cover uri={null} size={104} />
-          <Cover uri="https://i.scdn.co/image/ab67616d00001e02ccdddd46119a4ff53eaf1f5d" size={104} />
+          <Cover uri={madeUpArt} size={104} />
         </Line>
         <Line>
           <Avatar name="Noor" />
@@ -214,23 +340,199 @@ export default function Gallery() {
           waiting={0}
         />
         <NowPlaying addedByName="Ayo" cover={220} playing={playing} waiting={3} />
+        <NowPlaying addedByName="Lise" cover={104} playing={explicitPlaying} waiting={3} />
+        <NowPlaying addedByName="Lise" cover={220} playing={explicitPlaying} waiting={3} />
+      </Section>
+
+      <Section name="Spotify link">
+        <Text tone="muted" variant="small">
+          On a phone with the Spotify app, and on one without. The last one asks this phone.
+        </Text>
+        <SpotifyLink installed track={lanterns.id} />
+        <SpotifyLink installed={false} track={lanterns.id} />
+        <SpotifyLink installed search="paper lanterns" />
+        <SpotifyLink />
+      </Section>
+
+      <Section name="Explicit">
+        <Line>
+          <Explicit mark="E" />
+          <Text tone="muted" variant="small">
+            everywhere
+          </Text>
+          <Explicit mark="19" />
+          <Text tone="muted" variant="small">
+            in South Korea
+          </Text>
+          <Explicit />
+          <Text tone="muted" variant="small">
+            on this phone
+          </Text>
+        </Line>
+        <SongName mark="E" track={lanterns} />
+        <SongName mark="19" track={lanterns} />
+        <SongName lines={2} mark="E" track={elevator} />
+        <SongName mark="E" track={lanterns} variant="subhead" />
+        <SongName lines={2} mark="19" track={elevator} variant="headline" />
+        <SongName track={bakery} />
+        <Card kind="light">
+          <SongName mark="E" track={lanterns} variant="subhead" />
+          <SongName mark="19" track={lanterns} variant="subhead" />
+        </Card>
+      </Section>
+
+      <Section name="Song rows">
+        <Text tone="muted" variant="small">
+          The Add tab: Spotify's logo and link above the list. A tap on a row opens the closer look.
+        </Text>
+        <View>
+          <View style={{ paddingBottom: 16 }}>
+            <SpotifyLink search="paper" />
+          </View>
+          <SongRow onPress={() => setLooked(lookAt(lanterns))} second="The Okapi Club · 3:23" track={lanterns}>
+            <Button icon="plus" size="small" title="Add" onPress={nothing} />
+          </SongRow>
+          <SongRow onPress={() => setLooked(lookAt(bakery))} second="Ines Varga · already queued at #2" track={bakery}>
+            <Button icon="arrow-up" kind="quiet" size="small" title="Vote" onPress={nothing} />
+          </SongRow>
+          <SongRow
+            dim
+            onPress={() => setLooked(lookAt(elevator))}
+            second="Tomo & the Tides · explicit, not in this room"
+            track={elevator}
+          >
+            <Button disabled icon="plus" size="small" title="Add" onPress={nothing} />
+          </SongRow>
+          <SongRow
+            onPress={() =>
+              setLooked({
+                name: "Kitchen at midnight",
+                image: null,
+                second: "42 songs",
+                spotify: { playlist: "made-up-list-1" },
+              })
+            }
+            second="42 songs"
+            track={{ name: "Kitchen at midnight", image: null }}
+          >
+            <Button icon="plus" kind="quiet" size="small" title="Add" onPress={nothing} />
+          </SongRow>
+        </View>
+        <Button kind="outline" title="Open the closer look" onPress={() => setLooked(lookAt(elevator))} />
+        <Button kind="outline" title="Open a track sheet, explicit" onPress={() => setTrackSheet(true)} />
+      </Section>
+
+      <Section name="Your songs">
+        <View>
+          <View style={{ paddingVertical: 8 }}>
+            <SpotifyLink />
+          </View>
+          <YourSong onPress={nothing} place={1} waiting={waitingFor(lanterns, 4, true)} when="up next" />
+          <YourSong onPress={nothing} place={3} waiting={waitingFor(elevator, 1, true)} when="in about 9 min" />
+          <YourSong onPress={nothing} place={8} waiting={waitingFor(bakery, 0, true)} when={null} />
+        </View>
+      </Section>
+
+      <Section name="Pick a song">
+        <Text tone="muted" variant="small">
+          Joining a fissa: one song to bring, from what the member plays most.
+        </Text>
+        <SpotifyLink />
+        <View accessibilityRole="radiogroup" style={{ gap: 24 }}>
+          {[lanterns, bakery, tuesday].map((track) => (
+            <SongChoice
+              key={track.id}
+              onPress={() => setPicked(track.id)}
+              selected={picked === track.id}
+              track={track}
+            />
+          ))}
+        </View>
+      </Section>
+
+      <Section name="Playlists to start from">
+        <PlaylistPicker chosen={list} onChoose={setList} playlists={madeUpPlaylists} />
+        <PlaylistPicker chosen={null} onChoose={nothing} playlists={null} />
+      </Section>
+
+      <Section name="Nearby fissa">
+        <NearbyCard
+          fissa={{
+            invite: "",
+            name: "Mila's kitchen",
+            hostName: "Mila",
+            people: 7,
+            nowPlaying: { name: lanterns.name, artists: lanterns.artists, image: null, explicit: true },
+            protocol: "same",
+          }}
+          onJoin={nothing}
+        />
+      </Section>
+
+      <Section name="Recap songs">
+        <WonTheRoom top={madeUpTop} />
+      </Section>
+
+      <Section name="Duel and race, explicit">
+        <DuelStage duel={openDuel} onPick={nothing} />
+        <DuelResult cover={148} duel={decidedDuel} streak={0} />
+        <Text tone="muted" variant="small">
+          "Who plays next?" shows for 80 seconds after the gallery opens.
+        </Text>
+        <NextRace
+          onVote={nothing}
+          playing={ending}
+          queue={[waitingFor(lanterns, 5), waitingFor(elevator, 3, true), waitingFor(bakery, 1)]}
+        />
+      </Section>
+
+      <Section name="Legal">
+        <Text tone="muted" variant="small">
+          The welcome screen and the name screen, under their buttons.
+        </Text>
+        <Legal />
+        <Text tone="muted" variant="small">
+          Settings, the section "About Fissa".
+        </Text>
+        <Host colorScheme="dark" seedColor={color.accent} style={{ height: 190 }}>
+          <FieldGroup modifiers={clearList} style={{ backgroundColor: color.background }}>
+            <FieldGroup.Section title="About Fissa">
+              <ListItem
+                leading={<Glyph color={color.accent} name="external-link" />}
+                modifiers={rowFill(color.raised)}
+                onPress={() => openPage(termsPage)}
+              >
+                Terms of use
+              </ListItem>
+              <ListItem
+                leading={<Glyph color={color.accent} name="external-link" />}
+                modifiers={rowFill(color.raised)}
+                onPress={() => openPage(privacyPage)}
+              >
+                Privacy policy
+              </ListItem>
+            </FieldGroup.Section>
+          </FieldGroup>
+        </Host>
       </Section>
 
       <Section name="Queue rows">
         <View style={{ gap: 4 }}>
           <QueueRow
             addedByName="Ayo"
-            waiting={{ ...waiting("One More Time", "Daft Punk", 7, null), linedUp: true }}
+            waiting={{ ...waiting("Second Sunrise", "Tin Robots", 7, null), linedUp: true }}
             onVote={nothing}
           />
-          <QueueRow addedByName="Noor" waiting={waiting("Levitating", "Dua Lipa", 5, "up")} onVote={nothing} />
+          <QueueRow addedByName="Noor" waiting={waiting("Borrowed Bicycle", "Juno Halve", 5, "up")} onVote={nothing} />
           <QueueRow
             hint="yours · in about 5 min"
-            waiting={waiting("Mr. Brightside", "The Killers", 3, null, true)}
+            waiting={waiting("Corner Shop Hero", "The Night Buses", 3, null, true)}
             onVote={nothing}
           />
-          <QueueRow addedByName="Tim" waiting={waiting("Flowers", "Miley Cyrus", -2, "down")} onVote={nothing} />
-          <QueueRow waiting={waiting("Dancing On My Own", "Robyn", 0, null, true)} onVote={nothing} />
+          <QueueRow addedByName="Tim" waiting={waiting("Plastic Tulips", "Cleo Marsh", -2, "down")} onVote={nothing} />
+          <QueueRow waiting={waiting("Kitchen Disco for One", "Pim Adeya", 0, null, true)} onVote={nothing} />
+          <QueueRow addedByName="Lise" waiting={waitingFor(lanterns, 4)} onVote={nothing} />
+          <QueueRow hint="yours · in about 9 min" waiting={waitingFor(elevator, 1, true)} onVote={nothing} />
         </View>
       </Section>
 
@@ -384,9 +686,9 @@ export default function Gallery() {
         <Line>
           <Cover uri={null} size={64} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text variant="heading">Levitating</Text>
+            <Text variant="heading">Borrowed Bicycle</Text>
             <Text variant="small" tone="muted">
-              Dua Lipa · added by Noor · #1 next
+              Juno Halve · added by Noor · #1 next
             </Text>
           </View>
         </Line>
@@ -403,6 +705,13 @@ export default function Gallery() {
           <Row divider={false} hint="Asks the room to skip it" icon="flag" label="Not for this room" onPress={nothing} />
         </View>
       </Sheet>
+      <SongSheet looked={looked} onClose={() => setLooked(null)} />
+      <TrackSheet
+        onClose={() => setTrackSheet(false)}
+        onVote={nothing}
+        place={2}
+        waiting={trackSheet ? sheetSong : null}
+      />
     </Screen>
   );
 }

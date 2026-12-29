@@ -1,39 +1,56 @@
 import type { Track } from "fissa-node";
 import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { Cover } from "@/components/Cover";
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Skeleton } from "@/components/Skeleton";
 import { Text } from "@/components/Text";
 import { radius } from "@/lib/theme";
 
 interface Props {
-  track: Pick<Track, "name" | "image">;
-  /** The line under the name: "The Killers · already queued at #2". */
+  /** A song, or a playlist: that has no `explicit`. */
+  track: Pick<Track, "name" | "image"> & { explicit?: boolean };
+  /** The line under the name: "The Night Buses · already queued at #2". */
   second: string;
   /** Width of the cover. Default 48. */
   cover?: number;
   /** Greyed out: the room's rules refuse this song. */
   dim?: boolean;
+  /** A tap on the cover or the words: a closer look, with the way to Spotify. */
+  onPress?: () => void;
   /** What the member can do with it, at the right end. */
   children?: ReactNode;
 }
 
 /** A song that is not in the queue view: a search result, a suggestion, a pick. */
-export function SongRow({ track, second, cover = 48, dim = false, children }: Props) {
+export function SongRow({ track, second, cover = 48, dim = false, onPress, children }: Props) {
+  const song = (
+    <>
+      <Cover size={cover} uri={track.image} />
+      <View style={styles.text}>
+        <SongName track={track} />
+        <Text numberOfLines={2} tone="muted" variant="caption">
+          {second}
+        </Text>
+      </View>
+    </>
+  );
   return (
     <View style={styles.row}>
-      <View style={[styles.song, dim && styles.dim]}>
-        <Cover size={cover} uri={track.image} />
-        <View style={styles.text}>
-          <Text numberOfLines={1} variant="item">
-            {track.name}
-          </Text>
-          <Text numberOfLines={2} tone="muted" variant="caption">
-            {second}
-          </Text>
-        </View>
-      </View>
+      {onPress === undefined ? (
+        <View style={[styles.song, dim && styles.dim]}>{song}</View>
+      ) : (
+        <Pressable
+          accessibilityHint="Shows more of it"
+          accessibilityLabel={`${track.name}${explicitSaid(track)}, ${second}`}
+          accessibilityRole="button"
+          onPress={onPress}
+          style={({ pressed }) => [styles.song, dim && styles.dim, pressed && styles.pressed]}
+        >
+          {song}
+        </Pressable>
+      )}
       {children}
     </View>
   );
@@ -61,5 +78,6 @@ const styles = StyleSheet.create({
   song: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },
   text: { flex: 1, gap: 4 },
   dim: { opacity: 0.45 },
+  pressed: { opacity: 0.7 },
   loading: { gap: 4 },
 });

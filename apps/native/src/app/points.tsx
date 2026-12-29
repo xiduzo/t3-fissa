@@ -10,6 +10,7 @@ import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Cover } from "@/components/Cover";
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Column } from "@/components/host/Column";
 import { Icon } from "@/components/Icon";
 import { OfferRow } from "@/components/points/OfferRow";
@@ -173,13 +174,11 @@ export default function Points() {
         >
           <Cover size={44} uri={chosen.waiting.track.image} />
           <View
-            accessibilityLabel={`Your song: ${chosen.waiting.track.name}, number ${chosen.place} in the queue`}
+            accessibilityLabel={`Your song: ${chosen.waiting.track.name}${explicitSaid(chosen.waiting.track)}, number ${chosen.place} in the queue`}
             accessible
             style={styles.text}
           >
-            <Text numberOfLines={1} variant="item">
-              {chosen.waiting.track.name}
-            </Text>
+            <SongName track={chosen.waiting.track} />
             <Text numberOfLines={1} tone="muted" variant="caption">
               your song · #{chosen.place} in the queue
             </Text>

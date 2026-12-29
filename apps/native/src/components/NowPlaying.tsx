@@ -6,6 +6,7 @@ import { radius, space, useColors } from "@/lib/theme";
 
 import { Cover } from "./Cover";
 import { EmptyState } from "./EmptyState";
+import { SongName } from "./Explicit";
 import type { IconName } from "./Icon";
 import { ProgressBar } from "./ProgressBar";
 import { SpotifyLink } from "./SpotifyLink";
@@ -85,9 +86,7 @@ export function NowPlaying({ playing, waiting, cover, addedByName, layout, empty
           <Text variant="captionStrong" tone="accent" style={styles.eyebrow}>
             NOW PLAYING
           </Text>
-          <Text numberOfLines={2} variant="headline">
-            {playing.track.name}
-          </Text>
+          <SongName center lines={2} track={playing.track} variant="headline" />
           <Text numberOfLines={1} variant="small" style={styles.by}>
             {by}
           </Text>
@@ -117,9 +116,7 @@ export function NowPlaying({ playing, waiting, cover, addedByName, layout, empty
         <Text variant="captionStrong" tone="accent" style={styles.eyebrow}>
           NOW PLAYING
         </Text>
-        <Text numberOfLines={2} variant="headline">
-          {playing.track.name}
-        </Text>
+        <SongName lines={2} track={playing.track} variant="headline" />
         <Text numberOfLines={1} variant="small" style={styles.by}>
           {by}
         </Text>

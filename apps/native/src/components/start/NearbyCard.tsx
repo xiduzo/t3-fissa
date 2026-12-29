@@ -4,10 +4,12 @@ import { StyleSheet, View } from "react-native";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Cover } from "@/components/Cover";
+import { SongName } from "@/components/Explicit";
 import { Pill } from "@/components/Pill";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text } from "@/components/Text";
 
-import { nearbyName, peopleHere } from "./words";
+import { nearbyName, otherVersion, peopleHere } from "./words";
 
 interface Props {
   fissa: Nearby;
@@ -35,15 +37,26 @@ export function NearbyCard({ fissa, onJoin }: Props) {
             <Text variant="overline" tone="accent">
               Now playing
             </Text>
-            <Text numberOfLines={1} variant="strong">
-              {playing.artists.length === 0
-                ? playing.name
-                : `${playing.name} · ${playing.artists.join(", ")}`}
-            </Text>
+            <SongName
+              track={{
+                name:
+                  playing.artists.length === 0 ? playing.name : `${playing.name} · ${playing.artists.join(", ")}`,
+                explicit: playing.explicit,
+              }}
+              variant="strong"
+            />
           </View>
         </View>
       )}
-      <Button icon="arrow-right" title="Join" onPress={onJoin} />
+      {/* A beacon names the song and not its id, so the link looks the song up in Spotify. */}
+      {playing !== null && <SpotifyLink search={[playing.name, ...playing.artists].join(" ")} />}
+      {fissa.protocol === "same" ? (
+        <Button icon="arrow-right" title="Join" onPress={onJoin} />
+      ) : (
+        <Text variant="small" tone="muted">
+          {otherVersion[fissa.protocol].title}
+        </Text>
+      )}
     </Card>
   );
 }

@@ -6,6 +6,7 @@ Static pages, built with [Astro](https://astro.build) and served by GitHub Pages
 |---|---|
 | `/` | What Fissa is, how a night works, what you need, the stores |
 | `/j` | Where an invite link and an invite's QR code lead |
+| `/terms` | The terms of use: the end-user agreement that Spotify's Developer Terms ask for |
 | `/privacy` | The privacy policy, with the contact address |
 
 ## Working on it
@@ -41,6 +42,10 @@ Every link to a page goes through `href()` in `src/lib/paths.ts`. Pictures and f
 An invite link is `<site>/j#<invite>`, or `<site>/j#<invite>&at=<ip:port>` when it says where the host is. The invite is after the `#`, which a browser sends to no server. The page reads it (`src/lib/invite.ts`), checks that it is an invite, and opens `com.fissa://join?invite=…`: by itself on a phone, and with the button "Open in Fissa" everywhere.
 
 The app writes such links when `EXPO_PUBLIC_JOIN_PAGE` is the address of this page (`apps/native/src/components/start/words.ts`).
+
+## The pages the app links to
+
+The app opens `/terms` and `/privacy` from its welcome screen and from Settings. It takes the site's address from `EXPO_PUBLIC_SITE`, and without it uses `https://xiduzo.github.io/t3-fissa` (`apps/native/src/lib/site.ts`). Both pages say what the app stores and deletes: when the app changes there, change the page and its date.
 
 ## Words and pictures
 

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { radius, useColors } from "@/lib/theme";
 
 import { Cover } from "./Cover";
+import { explicitSaid, SongName } from "./Explicit";
 import { IconButton } from "./IconButton";
 import { Marks } from "./points/Marks";
 import { marksOf } from "./points/words";
@@ -12,7 +13,7 @@ import { Text } from "./Text";
 interface Props {
   waiting: Waiting;
   onVote: (vote: Vote) => void;
-  /** Who added it, after the artists: "Dua Lipa · Noor". */
+  /** Who added it, after the artists: "Juno Halve · Noor". */
   addedByName?: string;
   /** Highlights the row as the member's own. Default: `waiting.addedByMe`. */
   mine?: boolean;
@@ -45,7 +46,7 @@ export function QueueRow({ waiting, onVote, addedByName, mine, hint, onPress, on
   return (
     <Pressable
       accessibilityHint={onLongPress === undefined ? undefined : "Hold for more"}
-      accessibilityLabel={`${track.name}, ${second}, score ${score}${marks === "" ? "" : `, ${marks}`}`}
+      accessibilityLabel={`${track.name}${explicitSaid(track)}, ${second}, score ${score}${marks === "" ? "" : `, ${marks}`}`}
       disabled={onPress === undefined && onLongPress === undefined}
       onLongPress={onLongPress}
       onPress={onPress}
@@ -53,9 +54,7 @@ export function QueueRow({ waiting, onVote, addedByName, mine, hint, onPress, on
     >
       <Cover uri={track.image} size={48} />
       <View style={styles.text}>
-        <Text numberOfLines={1} variant="item">
-          {track.name}
-        </Text>
+        <SongName track={track} />
         <Text
           numberOfLines={1}
           tone={hint === undefined ? "muted" : "accent"}

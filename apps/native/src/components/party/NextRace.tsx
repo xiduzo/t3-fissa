@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { Card } from "@/components/Card";
 import { Cover } from "@/components/Cover";
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { Text } from "@/components/Text";
 import { clock, personName, useNow } from "@/lib/format";
@@ -79,7 +80,7 @@ export function NextRace({ playing, queue, onVote }: Props) {
 
       {top.map((waiting, place) => (
         <View
-          accessibilityLabel={`${waiting.track.name}, score ${waiting.score}, ${behind(waiting, place, leader)}`}
+          accessibilityLabel={`${waiting.track.name}${explicitSaid(waiting.track)}, score ${waiting.score}, ${behind(waiting, place, leader)}`}
           accessible
           key={waiting.track.id}
           style={styles.row}
@@ -87,9 +88,9 @@ export function NextRace({ playing, queue, onVote }: Props) {
           <Cover size={48} uri={waiting.track.image} />
           <View style={styles.text}>
             <View style={styles.name}>
-              <Text numberOfLines={1} variant="item" style={styles.fill}>
-                {waiting.track.name}
-              </Text>
+              <View style={styles.fill}>
+                <SongName track={waiting.track} />
+              </View>
               <Text tone={place === 0 ? "accent" : "text"} variant="strong" style={styles.numbers}>
                 {signed(waiting.score)}
               </Text>

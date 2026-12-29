@@ -16,6 +16,10 @@
       },
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Fissa finds the other phones at the party on your Wi-Fi.",
+        "NSBluetoothAlwaysUsageDescription": "Fissa reaches the phones at the party that are not on your Wi-Fi.",
+        "LSApplicationQueriesSchemes": [
+          "spotify"
+        ],
         "NSBonjourServices": [
           "_fissa._udp",
           "_p2pandav12f33c2f8438faa475c3d8f756e961da9._udp"
@@ -24,6 +28,11 @@
     },
     "android": {
       "package": "com.fissa",
+      "permissions": [
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_ADVERTISE",
+        "android.permission.BLUETOOTH_CONNECT"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/icon.png",
         "backgroundColor": "#050505"
@@ -41,6 +50,7 @@
       ],
       "expo-secure-store",
       "expo-web-browser",
+      "./plugins/withSpotifyQuery",
       [
         "expo-camera",
         {

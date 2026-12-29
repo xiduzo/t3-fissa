@@ -1,7 +1,7 @@
 import { Redirect, router, Stack, useLocalSearchParams } from "expo-router";
 import * as fissa from "fissa-node";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { FlatList, ScrollView, StyleSheet, View } from "react-native";
+import { FlatList, Keyboard, ScrollView, StyleSheet, View } from "react-native";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { Banner } from "@/components/Banner";
@@ -11,11 +11,13 @@ import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
 import { OutOfSpots } from "@/components/party/OutOfSpots";
 import { SongRow, SongRowsLoading } from "@/components/party/SongRow";
+import { type Looked, SongSheet } from "@/components/party/SongSheet";
 import { SpotifyCard } from "@/components/party/SpotifyCard";
 import { type Asked, useAsked } from "@/components/party/useAsked";
 import { artistsOf, codeOf, needsSpotify, refusal, searchFailure, songs } from "@/components/party/words";
 import { Screen } from "@/components/Screen";
 import { Segmented } from "@/components/Segmented";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text } from "@/components/Text";
 import { clock, timeOfDay } from "@/lib/format";
 import { act, useParty } from "@/lib/party";
@@ -63,6 +65,8 @@ export default function Add() {
   const [swapProblem, setSwapProblem] = useState<string | null>(null);
   /** Spotify refused a call because the sign-in is no longer good. */
   const [lost, setLost] = useState(false);
+  /** The song or playlist the member looks at more closely. */
+  const [looked, setLooked] = useState<Looked | null>(null);
 
   const asked = query.trim();
   const can = party?.signedIn === true && party.invite !== null && !lost;
@@ -325,6 +329,24 @@ export default function Add() {
       )}
     </View>
   );
+  /**
+   * What stands above a list of songs or playlists: the same, and Spotify's
+   * logo with the link to Spotify, which its rules ask for where its covers
+   * and titles show.
+   */
+  const aboveList = (search?: string) => (
+    <View>
+      {above}
+      <View style={styles.spotify}>
+        <SpotifyLink search={search} />
+      </View>
+    </View>
+  );
+  /** Opens the closer look at a row, which has the whole name and the link to it on Spotify. */
+  const look = (at: Looked) => {
+    Keyboard.dismiss();
+    setLooked(at);
+  };
   /** A state that is not a list, under the same things as a list. */
   const page = (state: ReactNode) => (
     <ScrollView
@@ -364,7 +386,7 @@ export default function Add() {
         contentContainerStyle={styles.page}
         contentInsetAdjustmentBehavior="automatic"
         data={answer.value}
-        ListHeaderComponent={above}
+        ListHeaderComponent={aboveList(round ? undefined : asked)}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         keyExtractor={(track) => track.id}
@@ -372,6 +394,15 @@ export default function Add() {
           <SongRow
             cover={round ? 56 : 48}
             dim={noExplicit && item.explicit && !queue.some((each) => each.track.id === item.id)}
+            onPress={() =>
+              look({
+                name: item.name,
+                image: item.image,
+                explicit: item.explicit,
+                second: `${artistsOf(item)} · ${clock(item.durationMs)}`,
+                spotify: { track: item.id },
+              })
+            }
             second={second(item)}
             track={item}
           >
@@ -413,13 +444,24 @@ export default function Add() {
         contentContainerStyle={styles.page}
         contentInsetAdjustmentBehavior="automatic"
         data={lists.value}
-        ListHeaderComponent={above}
+        ListHeaderComponent={aboveList()}
         keyboardShouldPersistTaps="handled"
         keyExtractor={(list) => list.id}
         renderItem={({ item }) => {
           const gave = filled[item.id];
           return (
-            <SongRow second={gave === undefined ? songs(item.tracks) : `${songs(gave)} added`} track={item}>
+            <SongRow
+              onPress={() =>
+                look({
+                  name: item.name,
+                  image: item.image,
+                  second: songs(item.tracks),
+                  spotify: { playlist: item.id },
+                })
+              }
+              second={gave === undefined ? songs(item.tracks) : `${songs(gave)} added`}
+              track={item}
+            >
               <Button
                 busy={pending.includes(item.id)}
                 disabled={closed}
@@ -495,6 +537,7 @@ export default function Add() {
         tintColor={color.accent}
       />
       {content()}
+      <SongSheet looked={looked} onClose={() => setLooked(null)} />
     </Screen>
   );
 }
@@ -503,6 +546,8 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   page: { paddingHorizontal: space.l, paddingBottom: space.l },
   above: { gap: space.m, paddingTop: space.s, paddingBottom: space.m },
+  // Half the logo's height stays clear above and below it.
+  spotify: { paddingBottom: space.m },
   guest: { gap: space.m },
   text: { flex: 1, gap: 2 },
   check: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },

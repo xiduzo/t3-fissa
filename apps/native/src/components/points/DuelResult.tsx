@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { Cover } from "@/components/Cover";
+import { SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { ProgressBar } from "@/components/ProgressBar";
 import { OnLight } from "@/components/Surface";
@@ -90,9 +91,7 @@ export function DuelResult({ duel, streak, cover = 148 }: Props) {
             <View style={styles.shadow}>
               <Cover size={cover} uri={winner.track.image} />
             </View>
-            <Text center numberOfLines={2} variant="display">
-              {winner.track.name}
-            </Text>
+            <SongName center lines={2} track={winner.track} variant="display" />
             <Text center tone="muted">
               {line}
             </Text>

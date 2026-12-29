@@ -7,6 +7,7 @@ import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { Icon } from "@/components/Icon";
+import { Legal } from "@/components/Legal";
 import { Row } from "@/components/Row";
 import { Screen } from "@/components/Screen";
 import { Busy } from "@/components/start/Busy";
@@ -16,7 +17,7 @@ import { goBack } from "@/components/start/navigate";
 import { short } from "@/components/start/words";
 import { Text, Title } from "@/components/Text";
 import { act, reason, useParty } from "@/lib/party";
-import { signIn, signOut } from "@/lib/spotify";
+import { signIn, signOut, typedName } from "@/lib/spotify";
 import { space, useColors } from "@/lib/theme";
 
 /**
@@ -88,6 +89,7 @@ function NameForm({
     setProblem(null);
     try {
       await act(() => fissa.setProfile(typed, party.profile?.image ?? null));
+      await typedName(typed);
       done();
     } catch (error) {
       setProblem(reason(error));
@@ -117,6 +119,10 @@ function NameForm({
     try {
       await signOut();
       setAccount(null);
+      // A name that came from Spotify went with the sign-in.
+      if (name === kept) {
+        setName(fissa.view().profile?.name ?? "");
+      }
     } catch (error) {
       setProblem(reason(error));
     } finally {
@@ -167,6 +173,8 @@ function NameForm({
                 onPress={() => void connect()}
               />
             )}
+            {/* A member who came by an invite link has not seen the welcome screen. */}
+            {!signedIn && <Legal />}
           </Column>
         }
       >

@@ -1,6 +1,7 @@
 import type { Contender, Duel } from "fissa-node";
 import { Image, Pressable, StyleSheet, View } from "react-native";
 
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { artistsOf } from "@/components/party/words";
 import { Text } from "@/components/Text";
@@ -41,7 +42,7 @@ export function DuelStage({ duel, onPick, problem = null, height = 176 }: Props)
       <Pressable
         accessibilityHint={open ? (mine ? undefined : "Picks this song") : "The duel is closing"}
         accessibilityLabel={
-          `${mine ? "Your pick: " : "Pick "}${track.name}, ${artistsOf(track)}, ${by}` +
+          `${mine ? "Your pick: " : "Pick "}${track.name}${explicitSaid(track)}, ${artistsOf(track)}, ${by}` +
           (picked ? `, ${contender.percent} percent` : "")
         }
         accessibilityRole="button"
@@ -79,9 +80,7 @@ export function DuelStage({ duel, onPick, problem = null, height = 176 }: Props)
           )}
           <View style={styles.line}>
             <View style={styles.fill}>
-              <Text numberOfLines={2} variant="display">
-                {track.name}
-              </Text>
+              <SongName lines={2} track={track} variant="display" />
               <Text numberOfLines={1} tone="muted" variant="small">
                 {artistsOf(track)} · {by}
               </Text>

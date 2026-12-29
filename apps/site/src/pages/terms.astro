@@ -1,0 +1,169 @@
+---
+import Page from "../layouts/Page.astro";
+import { href } from "../lib/paths";
+import { maker, name, repository } from "../lib/site";
+
+/** The day this text last changed. */
+const updated = new Date("2026-12-29");
+const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
+---
+
+<Page
+  title={`Terms of use · ${name}`}
+  description={`What you agree to when you use ${name}: it is free and comes as it is, you use your own Spotify account, and Spotify did not make ${name}.`}
+  path="/terms"
+>
+  <article class="wrap read prose page">
+    <header class="stack">
+      <h1>Terms of use</h1>
+      <p class="muted small">
+        For {name} version 5. Last changed on
+        <time datetime={updated.toISOString().slice(0, 10)}>{day.format(updated)}</time>.
+      </p>
+    </header>
+
+    <div class="card card-light stack">
+      <p>
+        <strong>In short.</strong>
+        {name} is free and comes as it is. The music plays from the host's own Spotify account, under Spotify's own
+        terms. Spotify did not make {name} and does not answer for it.
+      </p>
+    </div>
+
+    <h2 id="agree">You and these terms</h2>
+    <p>
+      These terms are an agreement between you and the maker of {name}, named under <a href="#contact">Contact</a>. By
+      using the app you agree to them. If you do not agree, do not use the app.
+    </p>
+    <p>
+      {name} is not made for children. If you are too young to have a Spotify account where you live, do not use {name}.
+    </p>
+
+    <h2 id="what">What {name} is</h2>
+    <p>
+      {name} lets the people in one room build a queue together. Everyone adds songs and votes. One phone, the host's,
+      plays the queue on a Spotify Premium account. There is no {name} account and no server: a fissa lives on the phones
+      that are in it. <a href={href("/privacy")}>The privacy policy</a> says what that means for what you share.
+    </p>
+    <p>
+      {name} costs nothing, shows no ads and sells nothing. The points in a fissa are earned in the room. They cannot be
+      bought and are worth no money.
+    </p>
+
+    <h2 id="account">Your Spotify account</h2>
+    <ul>
+      <li>
+        You sign in on Spotify's own page. What you do with your account, also through {name}, falls under
+        <a href="https://www.spotify.com/legal/end-user-agreement/">Spotify's terms of use</a>.
+      </li>
+      <li>Playing music needs Spotify Premium. Searching and adding songs works with a free account.</li>
+      <li>
+        As host you let {name} start, line up and stop music on your account, and you are the one who answers for what
+        plays.
+      </li>
+      <li>
+        {name} is for personal use, at home and among friends. Do not use it to play music in a bar, a shop or another
+        business. Spotify does not allow that.
+      </li>
+      <li>
+        You can disconnect Spotify at any time. In a fissa: Settings, then Spotify, then Sign out. On the home screen: the
+        button with the person, then Sign out of Spotify. Or remove {name} under
+        <a href="https://www.spotify.com/account/apps/">Apps in your Spotify account</a>.
+      </li>
+    </ul>
+
+    <h2 id="spotify">Spotify's part</h2>
+    <p>
+      {name} uses Spotify's tools for app makers (the Spotify Platform) to reach Spotify's music service (the Spotify
+      Service) and what is on it, such as songs, covers, names and playlists (Spotify Content). Spotify asks every app
+      that does so to agree the following with its users. So you agree that:
+    </p>
+    <ul>
+      <li>
+        The maker of {name} makes no warranties and no representations on behalf of Spotify. All implied warranties with
+        respect to the Spotify Platform, the Spotify Service and Spotify Content are expressly disclaimed, including the
+        implied warranties of merchantability, fitness for a particular purpose and non-infringement.
+      </li>
+      <li>
+        You may not modify the Spotify Platform, the Spotify Service or Spotify Content, or create derivative works based
+        on them.
+      </li>
+      <li>
+        You may not decompile, reverse-engineer or disassemble the Spotify Platform, the Spotify Service or Spotify
+        Content, or otherwise reduce them to source code or another form that people can read, to the full extent
+        allowed by law.
+      </li>
+      <li>
+        The maker of {name} alone is responsible for {name}. Third parties, Spotify among them, have no liability for
+        it.
+      </li>
+      <li>
+        Spotify is a third party beneficiary of these terms and is entitled to directly enforce them.
+      </li>
+    </ul>
+
+    <h2 id="room">In the room</h2>
+    <ul>
+      <li>You choose the name you go by and the songs you add, and you answer for both.</li>
+      <li>
+        The host can skip songs, take songs out and remove people. That is how a fissa works.
+      </li>
+      <li>
+        Do not use {name} to break the law or
+        <a href="https://www.spotify.com/legal/user-guidelines/">Spotify's user guidelines</a>, and do not use it to push
+        up play counts.
+      </li>
+    </ul>
+
+    <h2 id="code">{name}'s own code</h2>
+    <p>
+      The code of {name} is public, under the MIT licence, with <a href={repository}>the rest of its source</a>. You may
+      read it, change it and share it as that licence says. The licence covers {name}'s code only. It gives you no right
+      to anything of Spotify's.
+    </p>
+
+    <h2 id="as-is">As it is</h2>
+    <p>
+      {name} is a hobby project. It comes as it is, with no promise that it works, keeps working or fits what you want it
+      for. A fissa can stop, skip a song or lose its queue. Spotify can change its service or take {name}'s access away,
+      and then the music stops.
+    </p>
+    <p>
+      As far as the law allows, the maker of {name} is not liable for damage that comes from using it. Nothing in these
+      terms takes away a right that the law gives you as a consumer.
+    </p>
+
+    <h2 id="stop">Stopping</h2>
+    <p>
+      You can stop at any time: leave the fissa, sign out of Spotify and remove the app.
+      <a href={`${href("/privacy")}#delete`}>The privacy policy</a> says what each of those deletes. The maker can change
+      {name} or stop making it.
+    </p>
+
+    <h2 id="changes">When this changes</h2>
+    <p>
+      If these terms change, this page gets a new date, and the app links to this page. Its history is public, with
+      <a href={repository}>{name}'s source</a>.
+    </p>
+
+    <h2 id="contact">Contact</h2>
+    <p>
+      {name} is made by <a href={maker.url}>{maker.name}</a>. Write to
+      <a href={`mailto:${maker.email}`}>{maker.email}</a>.
+    </p>
+  </article>
+</Page>
+
+<style>
+  .page {
+    padding-block: var(--space-l) var(--space-xl);
+  }
+
+  .page header {
+    gap: var(--space-s);
+  }
+
+  h1 {
+    font-size: clamp(2.25rem, 9vw, 3.25rem);
+  }
+</style>

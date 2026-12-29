@@ -1,18 +1,19 @@
 import { Redirect, router } from "expo-router";
 import * as fissa from "fissa-node";
 import { useState } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
+import { FlatList, StyleSheet, View } from "react-native";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
-import { Cover } from "@/components/Cover";
 import { EmptyState } from "@/components/EmptyState";
 import { SongRowsLoading } from "@/components/party/SongRow";
 import { TrackSheet } from "@/components/party/TrackSheet";
-import { artistsOf, refusal, songs, votes } from "@/components/party/words";
+import { refusal, songs } from "@/components/party/words";
+import { YourSong } from "@/components/party/YourSong";
 import { isPending, offerProblem, points as count, spendRefusal } from "@/components/points/words";
 import { ProgressBar } from "@/components/ProgressBar";
 import { Screen } from "@/components/Screen";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text, Title } from "@/components/Text";
 import { timeOfDay, until, useNow } from "@/lib/format";
 import { act, useParty } from "@/lib/party";
@@ -176,39 +177,20 @@ export default function Songs() {
           contentContainerStyle={styles.list}
           data={mine}
           keyExtractor={({ waiting }) => waiting.track.id}
-          renderItem={({ item: { waiting, place } }) => {
-            const when = plays(waiting, place);
-            // A song far back with no votes is the first the room lets go.
-            const needsVotes = waiting.score <= 0 && place > 5;
-            const second = `${artistsOf(waiting.track)} · #${place}${needsVotes ? " · needs votes" : ""}`;
-            return (
-              <Pressable
-                accessibilityHint="Shows what you can do with it"
-                accessibilityLabel={`${waiting.track.name}, ${second}, ${when ?? "not yet"}, ${votes(waiting.score)}`}
-                accessibilityRole="button"
-                onPress={() => setOpened(waiting.track.id)}
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-              >
-                <Cover size={56} uri={waiting.track.image} />
-                <View style={styles.text}>
-                  <Text numberOfLines={2} variant="item">
-                    {waiting.track.name}
-                  </Text>
-                  <Text numberOfLines={1} tone="muted" variant="caption">
-                    {second}
-                  </Text>
-                </View>
-                <View style={styles.when}>
-                  <Text tone={when === null ? "muted" : "accent"} variant="captionStrong">
-                    {when ?? "not yet"}
-                  </Text>
-                  <Text tone="muted" variant="caption">
-                    {votes(waiting.score)}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          }}
+          // The covers and titles are Spotify's: its logo and link stand above them.
+          ListHeaderComponent={
+            <View style={styles.spotify}>
+              <SpotifyLink />
+            </View>
+          }
+          renderItem={({ item: { waiting, place } }) => (
+            <YourSong
+              onPress={() => setOpened(waiting.track.id)}
+              place={place}
+              waiting={waiting}
+              when={plays(waiting, place)}
+            />
+          )}
           showsVerticalScrollIndicator={false}
           style={styles.fill}
         />
@@ -240,8 +222,5 @@ const styles = StyleSheet.create({
   extra: { flexDirection: "row", alignItems: "center", gap: 10 },
   spotsHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12 },
   list: { gap: 4, paddingTop: space.s, paddingBottom: space.l },
-  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 72, paddingVertical: 8 },
-  text: { flex: 1, gap: 4 },
-  when: { alignItems: "flex-end", gap: 4 },
-  pressed: { opacity: 0.7 },
+  spotify: { paddingVertical: space.s },
 });

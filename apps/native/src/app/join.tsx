@@ -12,11 +12,13 @@ import { Column } from "@/components/start/Column";
 import { Field } from "@/components/start/Field";
 import { goBack, toParty } from "@/components/start/navigate";
 import { SongChoice } from "@/components/start/SongChoice";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { type Step, Steps } from "@/components/start/Steps";
 import {
   inviteFrom,
   inviteIn,
   nearbyName,
+  otherVersion,
   short,
 } from "@/components/start/words";
 import { Text, Title } from "@/components/Text";
@@ -169,7 +171,8 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
           if (live) setStage({ at: "elsewhere" });
           return;
         }
-        if (before.profile === null && !before.signedIn) {
+        // No name, or one that went with a Spotify sign-out.
+        if ((before.profile?.name ?? "") === "" && !before.signedIn) {
           if (live) setStage({ at: "nameless" });
           return;
         }
@@ -290,7 +293,15 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
   }
 
   if (stage.at === "failed") {
-    const badInvite = stage.code === "bad-invite";
+    // The fissa runs another version of the app. The node says who updates.
+    const other =
+      stage.code === "party-is-newer"
+        ? otherVersion.newer
+        : stage.code === "party-is-older"
+          ? otherVersion.older
+          : null;
+    // Trying again does not help with an invite that will not work.
+    const badInvite = stage.code === "bad-invite" || other !== null;
     return (
       <Screen headed>
         <Column fill>
@@ -301,16 +312,22 @@ function Joining({ invite, at }: { invite: string; at?: string }) {
                 : { title: "Try again", icon: "refresh-cw", onPress: again }
             }
             body={
-              badInvite
-                ? "Ask someone in the fissa for a new link or code."
-                : stage.why
+              other !== null
+                ? other.body
+                : badInvite
+                  ? "Ask someone in the fissa for a new link or code."
+                  : stage.why
             }
             icon="alert-circle"
             secondary={
               badInvite ? undefined : { title: "Back", onPress: goBack }
             }
             title={
-              badInvite ? "That invite doesn't work" : "Couldn't join the fissa"
+              other !== null
+                ? other.title
+                : badInvite
+                  ? "That invite doesn't work"
+                  : "Couldn't join the fissa"
             }
             tone="problem"
           />
@@ -466,6 +483,7 @@ function BringASong({ songs }: { songs: fissa.Track[] }) {
         <View style={styles.head}>
           <Title style={styles.title}>Bring one song to the party</Title>
           <Text tone="muted">From what you play most on Spotify.</Text>
+          <SpotifyLink />
         </View>
         <View accessibilityRole="radiogroup" style={styles.songs}>
           {songs.map((track) => (

@@ -32,7 +32,7 @@ export function useNewSpend(spends: readonly Spend[] | null, now: number): Spend
   return newest !== null && fresh !== null && newest.id === fresh.id && now - fresh.sinceMs < NEWS_MS ? newest : null;
 }
 
-/** "Noor spent 40 points to cut the line with Levitating": every spend is shown to everyone. */
+/** "Noor spent 40 points to cut the line with Borrowed Bicycle": every spend is shown to everyone. */
 export function SpendNews({ spend }: { spend: Spend }) {
   return (
     <Banner kind="light" title={spendNews(spend)}>

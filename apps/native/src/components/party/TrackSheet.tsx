@@ -2,6 +2,7 @@ import type { Shop, Vote, Waiting } from "fissa-node";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { Cover } from "@/components/Cover";
+import { SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { TrackSpends } from "@/components/points/TrackSpends";
 import { Row } from "@/components/Row";
@@ -74,9 +75,7 @@ export function TrackSheet({ waiting, place, onClose, onVote, onTakeOut, onYourS
       <View style={styles.song}>
         <Cover size={88} uri={track.image} />
         <View style={styles.text}>
-          <Text accessibilityRole="header" numberOfLines={2} variant="headline">
-            {track.name}
-          </Text>
+          <SongName header lines={2} track={track} variant="headline" />
           <Text numberOfLines={1} tone="muted" variant="body">
             {artistsOf(track)} · {clock(track.durationMs)}
           </Text>

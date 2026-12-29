@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, View } from "react-native";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
+import { Legal } from "@/components/Legal";
 import { Row } from "@/components/Row";
 import { Screen } from "@/components/Screen";
 import { Column } from "@/components/start/Column";
@@ -37,7 +38,7 @@ export default function Welcome() {
     markWelcomed();
     // Without Spotify the others in the room have no name for this member yet.
     const nameless =
-      party !== null && party.profile === null && !party.signedIn;
+      party !== null && (party.profile?.name ?? "") === "" && !party.signedIn;
     router.replace(nameless ? "/name" : "/");
   };
 
@@ -58,6 +59,7 @@ export default function Welcome() {
             title="Not now"
             onPress={onward}
           />
+          <Legal />
         </Column>
       }
     >
@@ -111,7 +113,7 @@ export default function Welcome() {
         </View>
         <Text variant="small" tone="faint">
           {Platform.OS === "ios"
-            ? "Your iPhone asks once if Fissa may find devices on your Wi-Fi. Say yes: Fissa can't find the room without it."
+            ? `Your ${Platform.isPad ? "iPad" : "iPhone"} asks once if Fissa may find devices on your Wi-Fi. Say yes: Fissa can't find the room without it.`
             : "Fissa finds the room when your phone is on the same Wi-Fi as the fissa."}
         </Text>
         {problem !== null && (

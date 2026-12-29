@@ -42,6 +42,11 @@ const scopes = [
 ];
 
 const TOKENS = "fissa.spotify-tokens";
+/**
+ * The name the app took from the member's Spotify profile, while they go by
+ * it. Absent: the member typed their name, or has none.
+ */
+const NAME = "fissa.spotify-name";
 
 /** Refresh this long before the access token expires. */
 const EARLY_MS = 5 * 60 * 1000;
@@ -166,7 +171,49 @@ async function forget(): Promise<void> {
   clearTimeout(timer);
   await SecureStore.deleteItemAsync(TOKENS);
   await fissa.signOut();
+  await dropFromSpotify();
   look();
+}
+
+/**
+ * Takes off what the app took from the member's Spotify profile: the picture,
+ * and the name when the member did not type one. Spotify's Developer Terms
+ * ask the app to delete what it has of an account when the member disconnects
+ * it, or takes the app's access away at Spotify. A picture only ever comes
+ * from Spotify. A typed name stays. A member without a name is "Someone" to
+ * the others, and the app asks for a name where it needs one.
+ */
+async function dropFromSpotify(): Promise<void> {
+  try {
+    const taken = await SecureStore.getItemAsync(NAME);
+    try {
+      const profile = fissa.view().profile;
+      if (profile !== null) {
+        const name = profile.name === taken ? "" : profile.name;
+        if (name !== profile.name || profile.image !== null) {
+          await fissa.setProfile(name, null);
+        }
+      }
+    } finally {
+      await SecureStore.deleteItemAsync(NAME);
+    }
+  } catch {
+    // The party could not store it. The sign-out itself went through.
+  }
+}
+
+/**
+ * The member saved this name on the name screen. A name that is not the one
+ * from Spotify is their own from now on: a sign-out leaves it.
+ */
+export async function typedName(name: string): Promise<void> {
+  try {
+    if ((await SecureStore.getItemAsync(NAME)) !== name) {
+      await SecureStore.deleteItemAsync(NAME);
+    }
+  } catch {
+    // Secure storage failed. The name then counts as typed or not as before.
+  }
 }
 
 // Timers do not run while the app is in the background, so the moment to
@@ -213,17 +260,28 @@ export async function signIn(play: boolean): Promise<boolean> {
 }
 
 /**
- * Shows the member under their Spotify name and picture, unless they already
- * said how they want to be shown.
+ * Shows the member under their Spotify name and picture. A member who
+ * already said their name keeps it and gets the picture only: a sign-out
+ * took the picture away. A name taken from Spotify is remembered as such, so
+ * that a sign-out takes it away too.
  */
 async function nameFromSpotify(): Promise<void> {
   try {
-    if (fissa.view().profile !== null) {
+    const profile = fissa.view().profile;
+    const name = profile?.name ?? "";
+    if (name !== "" && profile?.image != null) {
       return;
     }
     const account = await fissa.account();
-    if (account.name !== "") {
+    if (name !== "") {
+      if (account.image !== null) {
+        await fissa.setProfile(name, account.image);
+        look();
+      }
+    } else if (account.name !== "") {
       await fissa.setProfile(account.name, account.image);
+      // As the node keeps it: trimmed and cut to length.
+      await SecureStore.setItemAsync(NAME, fissa.view().profile?.name ?? account.name);
       look();
     }
   } catch {
@@ -246,8 +304,10 @@ export async function playOn(device?: string): Promise<void> {
 }
 
 /**
- * Disconnects Spotify from this device: the tokens are deleted and the node
- * forgets the account. Nothing of the account is kept after this.
+ * Disconnects Spotify from this device: the tokens are deleted, the node
+ * forgets the account, and the member's Spotify picture goes, and their name
+ * if it came from Spotify. What stays is a name they typed, and what they
+ * already shared in a fissa.
  */
 export function signOut(): Promise<void> {
   return forget();

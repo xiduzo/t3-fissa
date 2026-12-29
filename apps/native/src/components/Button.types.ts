@@ -15,6 +15,6 @@ export interface ButtonProps {
   icon?: IconName;
   busy?: boolean;
   disabled?: boolean;
-  /** What it does, for a screen reader, when the title alone does not say: "Add Levitating". */
+  /** What it does, for a screen reader, when the title alone does not say: "Add Borrowed Bicycle". */
   label?: string;
 }

@@ -1,6 +1,6 @@
 # Fissa design system
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 The designs are on the page "New design" of `fissa.pen`. The code is in `apps/native/src/lib/theme.ts` and `apps/native/src/components/`. The route `/gallery` (`com.fissa://gallery`) shows every component in its states: open it after you change one.
 
@@ -107,7 +107,7 @@ Inter, four weights, loaded in `app/_layout.tsx`. Android does not pick a custom
 - `radius`: `s` 10 (covers), `m` 14 (fields), `l` 16 (rows, banners), `xl` 20, `xxl` 24 (cards), `sheet` 32, `pill` 999 (buttons, chips, tabs).
 - Shadow only under things that float: the now-playing cover and the tab bar.
 - Gradients are the `backgroundImage` style (`gradient(color)`), not a library.
-- Content is at most `WIDE` (900) wide.
+- Content is one column of at most `COLUMN` (560). See "Layout".
 
 ## Icons
 
@@ -117,7 +117,7 @@ The platform's symbols, through `Icon` (`<Icon name="arrow-up" size={20} />`). A
 
 | Component | What it is |
 |---|---|
-| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer`; `bar` for news on the light colour, edge to edge at the bottom, right above the tab bar ("2 songs added"); `tabbed` in a party tab, `headed` under a native header |
+| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer`; `bar` for news on the light colour, edge to edge at the bottom, right above the tab bar ("2 songs added"); `tabbed` in a party tab, `headed` under a native header. It keeps the content, the footer and the bar to one column in the middle of a wide window; `wide` lets the Queue tab grow to two |
 | `Text`, `Title` | Type variants and tones |
 | `Button` | `primary`, `outline`, `quiet`, `ghost`; `large` (57 high, full width) or `small` (31 high pill, such as "Add" and "Vote"); `busy`, `disabled`; `tone="problem"` |
 | `IconButton` | Round: `plain`, `filled`, `outline`, `soft` |
@@ -134,6 +134,10 @@ The platform's symbols, through `Icon` (`<Icon name="arrow-up" size={20} />`). A
 | `EmptyState` | Icon, title, body, one or two actions; `boxed` for a dashed card |
 | `NowPlaying` | The card with what plays; a dashed card when nothing does |
 | `QueueRow` | Cover, name, "artist · adder", up, score, down |
+| `SongName`, `Explicit` | A song's title with the explicit mark after it: "E", and Spotify's "19" badge in South Korea |
+| `SpotifyLink` | Spotify's full logo and "OPEN SPOTIFY", or "GET SPOTIFY FREE" on a phone without the Spotify app |
+| `SongSheet` | A closer look at a song or playlist from a list: the whole title and the link to it on Spotify |
+| `Legal` | One line and two links, to the terms of use and the privacy policy |
 
 Rules:
 
@@ -142,6 +146,8 @@ Rules:
 - A score has its sign: "+5", "0", "−2".
 - Touch targets are at least 44 high; small controls get the rest from `hitSlop`.
 - Each control has an accessibility label that says what it does to what ("Vote Levitating up").
+- A song's title is drawn with `SongName`, never with a bare `Text`: it carries the explicit mark.
+- Where a cover or a title from Spotify shows, a `SpotifyLink` shows too: with the one song that plays or is looked at, and once above each list. It is Spotify's white logo, so it stands on a dark surface only, at least 70 wide, with 11 clear around it.
 
 ## States
 
@@ -167,6 +173,10 @@ Every screen has these, and a component for each:
 
 ## Layout
 
-- Phone first, portrait, 390 wide in the designs.
-- From 900 wide (tablet, desktop) the content stays 900 wide and centred; `NowPlaying` takes the `stack` layout with a large cover.
-- The tab bar and the primary button stay above the home indicator (`Screen footer`).
+- Phone first, portrait, 390 wide in the designs. One build serves the phone, the tablet and, as the iPad app, the Mac.
+- A screen is one column of at most 560 (`COLUMN`), in the middle of a larger window. `Screen` does this for its content, its footer and its bar. A screen does not set a width of its own.
+- A window of at least 700 wide and 600 high is wide (`useWide`): a tablet upright or on its side, a Mac window. A phone on its side is not: it keeps the one column.
+- In a wide window the Queue tab has two columns, at most 900 (`WIDE`) together: what plays at the left, 320 wide, with `NowPlaying` in the `stack` layout and a cover of 260; the queue beside it. It is the only screen that sets `Screen wide`.
+- On an iPad or a Mac, in a wide window, a modal screen with a header (the speaker, the invite) is the platform's form sheet: a panel in the middle. On a phone it is a page that slides up. The wrap-up has no header and stays a page everywhere: in a form sheet its scrolling content does not show (react-native-screens 4.31). Android keeps the page too: its form sheet is a bottom sheet and was not looked at.
+- The platform places its own parts. On an iPad the tab bar is at the top, a `Sheet` is a panel in the middle, and the search field of the Add tab is as wide as the window.
+- The tab bar and the primary button stay above the home indicator (`Screen footer`). On a tall tablet the button is far below a short form: the rule holds there too.

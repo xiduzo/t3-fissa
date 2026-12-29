@@ -1,5 +1,8 @@
 // The Settings tab: the room's rules, which only the host changes, and what
-// each member decides for themselves: their name, Spotify, leaving.
+// each member decides for themselves: their name, Spotify, leaving. Signing
+// out of Spotify here is how a member disconnects their account, and the
+// terms of use and the privacy policy are linked here: Spotify's Developer
+// Terms ask for all three.
 
 import { FieldGroup, Host, ListItem, Text as NativeText, RNHostView, Switch } from "@expo/ui";
 import { Redirect, router } from "expo-router";
@@ -22,6 +25,7 @@ import { Title } from "@/components/Text";
 import { askThen } from "@/lib/ask";
 import { partyName, personName } from "@/lib/format";
 import { useParty } from "@/lib/party";
+import { openPage, privacyPage, termsPage } from "@/lib/site";
 import { signIn, signOut } from "@/lib/spotify";
 import { space, useColors } from "@/lib/theme";
 
@@ -78,8 +82,8 @@ export default function RulesScreen() {
       {
         title: "Sign out of Spotify?",
         body: party.iAmThePlayer
-          ? "The music plays from this device. It stops when you sign out."
-          : "You stay in the room and can still vote. To search for songs you sign in again.",
+          ? "The music plays from this device. It stops when you sign out. Fissa forgets the sign-in, your Spotify picture, and your name if it came from Spotify."
+          : "Fissa forgets the sign-in, your Spotify picture, and your name if it came from Spotify. You stay in the room and can still vote. To search for songs you sign in again.",
         yes: "Sign out",
         no: "Stay signed in",
         destructive: party.iAmThePlayer,
@@ -239,7 +243,7 @@ export default function RulesScreen() {
               leading={icon("user")}
               modifiers={row}
               onPress={() => router.push("/name")}
-              trailing={value(party.profile === null ? "Not set" : personName(party.profile.name))}
+              trailing={value((party.profile?.name ?? "") === "" ? "Not set" : (party.profile?.name ?? ""))}
             >
               Your name
             </ListItem>
@@ -257,6 +261,15 @@ export default function RulesScreen() {
               trailing={value(party.signedIn ? "Signed in" : "Sign in")}
             >
               Spotify
+            </ListItem>
+          </FieldGroup.Section>
+
+          <FieldGroup.Section title="About Fissa">
+            <ListItem leading={icon("external-link")} modifiers={row} onPress={() => openPage(termsPage)}>
+              Terms of use
+            </ListItem>
+            <ListItem leading={icon("external-link")} modifiers={row} onPress={() => openPage(privacyPage)}>
+              Privacy policy
             </ListItem>
           </FieldGroup.Section>
 

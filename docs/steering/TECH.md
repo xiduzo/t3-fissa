@@ -1,6 +1,6 @@
 # Fissa Technical Guidelines
 
-Last updated: 2026-12-28. This describes the rebuild (version 5). Version 4, with its
+Last updated: 2026-12-29. This describes the rebuild (version 5). Version 4, with its
 server, lives on `main`.
 
 ## Stack
@@ -12,7 +12,9 @@ server, lives on `main`.
 | Routing         | Expo Router, typed routes                          | 58                |
 | Node language   | Rust                                               | 1.101 (pinned)    |
 | Sync            | p2panda (`core`, `net`, `sync`, `store`, `stream`) | =0.8.3            |
+| Store           | SQLite, one file on the device (`sqlx`)            | via p2panda-store |
 | Transport       | iroh (QUIC), found by mDNS, no relay               | via p2panda-net   |
+| Link            | Bluetooth LE, an L2CAP channel between two phones  | Android 10 and up |
 | Music           | Spotify Web API, PKCE sign-in                      | —                 |
 | Package manager | Bun workspaces, hoisted linker                     | 1.5               |
 | CI              | GitHub Actions running `scripts/gates.sh`          | —                 |
@@ -23,7 +25,7 @@ There is no server, no database of ours and no account system.
 
 ```
 apps/native              screens; asks the node for a view, tells it what the member did
-  modules/fissa-node     Expo module: Swift and Kotlin shims plus the typed wrapper
+  modules/fissa-node     Expo module: Swift and Kotlin shims, the room finder, the radio, the typed wrapper
 crates/fissa-mobile      the door: one string-in, string-out call, and a link's bytes (C ABI, JNI)
 crates/fissa-node        App, sync between devices, the player loop, the Spotify client
 crates/fissa-core        the party model: operations in, one state out, no I/O
@@ -37,6 +39,10 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
   node in strings, and polls.
 - [ADR-0010](../adr/0010-a-links-bytes-cross-the-door-as-bytes.md): the bytes of a
   link between two phones cross the door as bytes.
+- [ADR-0011](../adr/0011-a-protocol-number-says-which-apps-can-be-at-one-party.md):
+  a protocol number says which apps can be at one party.
+- [ADR-0012](../adr/0012-a-device-deletes-what-a-party-held.md): a device deletes
+  what a party held, and waits for its own log when it comes back.
 
 ## Rules
 
@@ -51,9 +57,30 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
   which checks the signature. Never build an `Op` from a decoded header any other
   way.
 - **p2panda is pinned exactly.** Devices on different versions may not sync. Raise
-  all its crates together, on purpose.
+  all its crates together, on purpose, and raise the protocol number with them.
 - **Changing the wire format, or an operation's name on the bridge, is a breaking
   change.** Old apps in the room stop understanding new ones. Add; do not rename.
+- **A change that an older app cannot take part in raises `PROTOCOL`**
+  (`crates/fissa-core/src/wire.rs`, which says when). Apps with different numbers
+  see each other's parties and do not join them. The network id, the lobby's topic
+  and the start of an invite (`fissa`, the number, a dash) never change with it.
+- **What a party held does not stay on a device.** A leave deletes every entry of
+  the party from the store, and so does a start of the app 30 days after the last
+  thing happened in it (`KEPT_FOR`, ADR-0012). Keep it so: a new place that holds
+  a title, a cover, a name or a picture (a file, a cache, a table) has to be
+  emptied by `Node::forget` or not be written. A party is closed before it is
+  forgotten (`Fissa::close`), or an entry that is on its way is stored again.
+- **A device never starts its own log twice.** After a delete it keeps where the
+  log ended (`fissa.left`) and writes in that party again only when the log is
+  back (`Fissa::waits`). Do not write an entry around `Fissa::act`.
+- **`sqlx` follows `p2panda-store`.** `fissa-node` names it for two statements
+  that take deleted bytes out of the store's files. Same version, same features:
+  raise it when p2panda raises its own, never alone.
+- **The radio decides nothing.** `Radio.swift` and `Radio.kt` do what the node's
+  commands say and report what came of it (ADR-0010). They are written twice and no
+  test runs them, so a rule about who connects to whom goes in
+  `crates/fissa-node/src/app/radio.rs`. A change to one of the two files is a change
+  to both. What they announce and the two UUIDs must stay equal on both sides.
 - **Standalone crates.** No cargo workspace: each crate has its own lockfile and
   `target`. Run cargo from inside the crate.
 - **No secrets in the repository.** The Spotify client id is public by design
@@ -85,6 +112,14 @@ bun run ios               # or: bun run android
 ```
 
 The native build compiles `crates/fissa-mobile` itself. Nothing binary is checked in.
+
+What the phone asks its owner comes from `app.json`: the texts for the local network,
+the camera and Bluetooth, and Android's three Bluetooth permissions. The module's own
+`android/src/main/AndroidManifest.xml` adds what `app.json` cannot say: that a search
+is never used to tell where the phone is, and the older permissions for Android 10
+and 11 only. `ios/` and `android/` are made by `expo prebuild`, so a change there is
+lost: change `app.json` and run it again. A new Swift file in the module needs
+`pod install` in `ios/` before Xcode sees it.
 
 ## Known Pain Points
 
@@ -119,12 +154,63 @@ The native build compiles `crates/fissa-mobile` itself. Nothing binary is checke
 - **Spotify's Developer Policy decides parts of the UI.** Cover art is shown whole,
   with corners of 4 (8 on a large screen), nothing on top of it and no blur: the
   `Cover` component takes no radius for that reason. Where covers and titles show,
-  Spotify's logo and a link back to the track show too (`SpotifyLink`). Nothing in
-  the app uses Spotify's green, its fonts or a name that starts with "Spot". The
+  Spotify's full logo and a link back show too (`SpotifyLink`): with a song that
+  plays or is looked at, and once above each list of songs or playlists. A row of
+  the queue opens `TrackSheet` and a row of the Add tab opens `SongSheet`: each
+  shows the whole title and links to that song. A song of the recap opens in
+  Spotify. The link says "OPEN SPOTIFY" on a phone with the Spotify app and "GET
+  SPOTIFY FREE" on one without, where it leads to the store. The app may ask the
+  phone that only because `app.json` names Spotify: `LSApplicationQueriesSchemes`
+  for iOS, and `plugins/withSpotifyQuery.js` for Android's `<queries>`. A song's
+  title is drawn by `SongName`, which puts the explicit mark after it: an "E", and
+  Spotify's "19" badge on a phone whose region or clock is South Korea's. Nothing
+  in the app uses Spotify's green, its fonts or a name that starts with "Spot". The
   policy also forbids games, selling anything in an app that plays music, and apps
   for venues. Read [the policy](https://developer.spotify.com/policy) and
   [the design guidelines](https://developer.spotify.com/documentation/design)
   before adding a feature that shows or plays Spotify content.
+- **Spotify's Developer Terms ask for two pages and a way out.** The terms of use
+  (`apps/site/src/pages/terms.astro`) hold the five points of the terms' section
+  on users and data. The privacy policy (`privacy.astro`) holds what that section
+  lists for one, cookies included. The app links both where a member can first
+  connect Spotify, on the welcome and the name screen, and in Settings (`Legal`,
+  `lib/site.ts`). The way out is the sign-out, in Settings and on the name screen:
+  it deletes the tokens and takes off what came from the Spotify profile, the
+  picture and the name. The app notes in secure storage (`fissa.spotify-name`)
+  which name it took from Spotify; a name typed on the name screen stays. A
+  member without a name is "Someone", and the app asks for a name where it
+  already did: after the welcome and before joining. Both pages say what the
+  app stores. Change the app and the pages together, and
+  give a changed page a new date.
+- **Still open against Spotify's rules.** The duel (`DuelStage`) stretches two
+  covers and draws a gradient, words and the clock on them, which Spotify's
+  artwork rule does not allow. It is the design in `fissa.pen`, kept as it is.
+  The duel, its
+  result and the points screen show a song without the logo or a link. A
+  sign-out takes nothing out of the logs of a party the member was in, their
+  name and picture included: those stay on every phone of that party until it
+  is deleted there, which is at a leave or 30 days after the last thing happened
+  in it (ADR-0012), and the terms give five days. A name taken from Spotify
+  before the app noted where names come from stays. The address book keeps the
+  ids and network addresses of the devices a phone met until the app is removed.
+  The website has to be live before a review: the app's two links lead there.
+- **Bluetooth runs on real phones only.** A simulator has none. There the radio
+  says that it is off and the node asks nothing more, so everything else can be
+  tried as before. Nothing of `Radio.swift` and `Radio.kt` is covered by a test
+  (QA.md has the list to go through with two phones).
+- **An iPhone announces little, and nothing in the background.** An app can
+  announce a name and service UUIDs, in 28 bytes. With the app off the screen the
+  UUIDs move to a place only another iPhone finds, and only when it looks for that
+  exact UUID. The tag is in the UUID, so nobody can. The radio therefore stops when
+  the app leaves the screen, and the app declares no background mode for Bluetooth.
+- **Android limits a search.** More than five starts in 30 seconds and the next ones
+  find nothing, without an error. A search that runs for 30 minutes is turned into
+  one that only listens along with other apps. `Radio.kt` starts its search once for
+  a party and again every 15 minutes. Do not add a start per screen or per retry.
+- **A release build of Android renames classes.** `android.enableMinifyInReleaseBuilds`
+  is on. The Rust library finds `com.fissa.node.FissaNodeModule` and its five native
+  methods by name, so `modules/fissa-node/android/consumer-rules.pro` keeps them. A
+  sixth native method needs a line there.
 - **No Spotify content goes into an AI coding tool.** Spotify's Developer Terms
   (for existing apps from 7 January 2027) allow its documentation and API shapes
   there, and nothing else: no titles, covers, playlists or account data. Test with

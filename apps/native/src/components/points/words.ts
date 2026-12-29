@@ -12,7 +12,7 @@ interface Words {
   icon: IconName;
   /** What it does, as on the list of things to buy. */
   line: string;
-  /** After a name: "Noor boosted Levitating". */
+  /** After a name: "Noor boosted Borrowed Bicycle". */
   did: string;
   /** After "spent 40 points to": "cut the line with". */
   to: string;
@@ -59,21 +59,21 @@ export function points(count: number): string {
   return count === 1 ? "1 point" : `${count} points`;
 }
 
-/** One line of the feed: "Noor boosted Levitating". */
+/** One line of the feed: "Noor boosted Borrowed Bicycle". */
 export function spendLine(spend: Pick<Spend, "byName" | "byMe" | "what" | "track">): string {
   const who = spend.byMe ? "You" : personName(spend.byName);
   const did = words[spend.what].did;
   return spend.track === null ? `${who} ${did}` : `${who} ${did} ${spend.track.name}`;
 }
 
-/** The news of one spend: "Noor spent 40 points to cut the line with Levitating". */
+/** The news of one spend: "Noor spent 40 points to cut the line with Borrowed Bicycle". */
 export function spendNews(spend: Spend): string {
   const who = spend.byMe ? "You" : personName(spend.byName);
   const to = words[spend.what].to;
   return `${who} spent ${points(spend.price)} to ${spend.track === null ? to : `${to} ${spend.track.name}`}`;
 }
 
-/** What the button that buys says: "Boost Levitating · 10 points". */
+/** What the button that buys says: "Boost Borrowed Bicycle · 10 points". */
 export function buyTitle(what: Buy, price: number, track: string | null): string {
   // A long name would push the price off the button.
   const song = track !== null && track.length <= 18 ? track : "this song";

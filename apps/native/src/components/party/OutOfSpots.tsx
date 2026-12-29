@@ -4,8 +4,10 @@ import { FlatList, Pressable, StyleSheet, View } from "react-native";
 
 import { Button } from "@/components/Button";
 import { Cover } from "@/components/Cover";
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { Screen } from "@/components/Screen";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text, Title } from "@/components/Text";
 import { timeOfDay, until, useNow } from "@/lib/format";
 import { space, useColors } from "@/lib/theme";
@@ -84,6 +86,7 @@ export function OutOfSpots({ party, track, onSwap, onBack, busy, problem }: Prop
             </View>
             <Title>You've used your {songs(party.spots.limit)} this hour</Title>
             <Text tone="muted">{body}</Text>
+            {mine.length > 0 && <SpotifyLink />}
           </View>
         }
         renderItem={({ item: { waiting, place } }) => {
@@ -94,7 +97,7 @@ export function OutOfSpots({ party, track, onSwap, onBack, busy, problem }: Prop
             .join(" · ");
           return (
             <Pressable
-              accessibilityLabel={`Swap out ${waiting.track.name}, ${second}`}
+              accessibilityLabel={`Swap out ${waiting.track.name}${explicitSaid(waiting.track)}, ${second}`}
               accessibilityRole="radio"
               accessibilityState={{ checked: on, disabled: busy }}
               disabled={busy}
@@ -103,9 +106,7 @@ export function OutOfSpots({ party, track, onSwap, onBack, busy, problem }: Prop
             >
               <Cover size={44} uri={waiting.track.image} />
               <View style={styles.text}>
-                <Text numberOfLines={1} variant="item">
-                  {waiting.track.name}
-                </Text>
+                <SongName track={waiting.track} />
                 <Text numberOfLines={1} tone="muted" variant="caption">
                   {second}
                 </Text>

@@ -202,7 +202,11 @@ function Lobby({ party }: { party: fissa.View }) {
             busy={busy}
             icon={surprise || picked !== null ? undefined : "plus"}
             // One loud thing per screen: with a fissa in the room, joining it is.
-            kind={nearby.length > 0 ? "outline" : "primary"}
+            kind={
+              nearby.some((found) => found.protocol === "same")
+                ? "outline"
+                : "primary"
+            }
             title={title}
             onPress={() => void start()}
           />

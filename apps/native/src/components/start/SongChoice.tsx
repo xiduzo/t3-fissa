@@ -2,6 +2,7 @@ import type { Track } from "fissa-node";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { Cover } from "@/components/Cover";
+import { explicitSaid, SongName } from "@/components/Explicit";
 import { Icon } from "@/components/Icon";
 import { Text } from "@/components/Text";
 import { useColors } from "@/lib/theme";
@@ -25,7 +26,9 @@ export function SongChoice({
   return (
     <Pressable
       accessibilityLabel={
-        artists === "" ? track.name : `${track.name}, ${artists}`
+        artists === ""
+          ? `${track.name}${explicitSaid(track)}`
+          : `${track.name}${explicitSaid(track)}, ${artists}`
       }
       accessibilityRole="radio"
       accessibilityState={{ selected, disabled }}
@@ -35,9 +38,7 @@ export function SongChoice({
     >
       <Cover uri={track.image} size={72} />
       <View style={styles.text}>
-        <Text numberOfLines={1} variant="item" style={styles.name}>
-          {track.name}
-        </Text>
+        <SongName style={styles.name} track={track} />
         <Text numberOfLines={1} variant="small" tone="muted">
           {artists}
         </Text>

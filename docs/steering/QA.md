@@ -2,7 +2,7 @@
 
 > Refine this document as the test strategy evolves — do not regenerate from scratch.
 
-Last updated: 2026-12-28 (version 5)
+Last updated: 2026-12-29 (version 5)
 
 ## Test Strategy
 
@@ -55,16 +55,43 @@ cd crates/fissa-node && cargo run --example party -- host "Kitchen"   # a second
 - To time the finder without a second phone: `FISSA_MDNS=off cargo run --example party` on the Mac hears nothing by itself. Announce it with the id and port it prints (`dns-sd -R party _fissa._udp local <port> id=<id>`) and it must list the app's party within a few seconds.
 - The room finder (ADR-0009) is native code no test runs. On an iOS simulator, `dns-sd -B _fissa._udp` on the Mac must list the app while it is open and lose it when it goes to the background. To see it find others, announce a made-up device on the Mac (`dns-sd -R test _fissa._udp local 4444 id=<64 hex digits>`). On two real phones on one Wi-Fi, with at least one iPhone: a party hosted on one shows up on the other's home screen within ten seconds.
 - The QR scanner needs a camera, so a real phone: scan the code on the invite screen of another phone, and scan a code that is not an invite.
+- A change to a layout is looked at on an iPad simulator too, upright and on its side, 11 inch and 13 inch (`docs/steering/DESIGN.md`, "Layout"). A simulator booted from the command line has no window to turn it in: `scripts/rotate-simulator.m` turns it, and its first lines say how to build it. A screen opens at launch with `EXPO_PUBLIC_OPEN`. In the gallery `/gallery?only=sheets&open=light` opens a sheet and `/gallery?only=sheets&push=/invite` puts a screen over it as a tap would, so a modal screen shows as the platform presents it. Take a screenshot of three screens on a phone before and after: a phone must not change.
 - After a change to the player loop, check the line-up on a real Spotify device (ADR-0007): the next track starts by itself and is not restarted; it plays once after a skip in the last 20 seconds; a pause in Spotify in those seconds holds the party; with the phone locked the next track still starts.
+
+## Trying the Bluetooth link
+
+The radio (ADR-0010) is native code that no test runs, and a simulator has no Bluetooth. This needs two real phones, Android 10 or newer, each with a build made after `expo prebuild`.
+
+Read the radio's log while you go. iPhone: Console on the Mac, choose the phone, search `subsystem:com.fissa.node`, and switch on Action > Include Info Messages. Android: `adb logcat -s FissaRadio`.
+
+- [ ] Open the app on both phones, in no fissa. Neither asks for Bluetooth yet.
+- [ ] Take the phones off each other's network: Wi-Fi off on one of them, in Settings. Bluetooth on, on both.
+- [ ] Host a fissa on phone A. Now it asks for Bluetooth: allow it. The log says `radio on`, `announcing <24 hex digits>, psm <number>` and `looking for party <16 hex digits>`.
+- [ ] On phone B, scan the code on A's invite screen and allow Bluetooth. B's log says `looking for party` with the same 16 digits, then `saw <tag>`, `opening to ...` and `link 1 opened, dialed`. A's log says `link 1 opened, answered`. Both phones may dial at once: then two links open and one says `closed` a moment later, which is right.
+- [ ] Within ten seconds B shows the fissa with its name and two people, and A lists B.
+- [ ] The line that shows the link carrying the party is `link 1: 5321 bytes in, 1210 out`. It comes every ten seconds in which the numbers moved. Add a song on B: it shows on A within a second or two, and both logs print the line again with higher numbers. The phones share no network, so those bytes are the sync.
+- [ ] Switch Bluetooth off on B. Both logs say `link 1 closed: ... bytes in, ... out`, and B's says `radio off`. Switch it on: `radio on`, and a new link within fifteen seconds.
+- [ ] Put the app on B in the background. B says `radio off`, A says the link closed. Bring it back: a new link.
+- [ ] Put both phones on one Wi-Fi. After about half a minute the link closes by itself and no new one opens: the node prefers the network.
+- [ ] Do it for each pair: two iPhones, two Android phones, one of each. With one of each, note which log says `dialed`. Both ways round should work. If only one does, write down which.
+- [ ] On a fresh install, refuse Bluetooth. The log says `radio off`, nothing crashes, and the fissa still syncs over Wi-Fi.
+- [ ] Once with a release build of Android (R8 renames classes there): host a fissa and see `radio on` in the log. A crash at the first call means a name in `consumer-rules.pro` is wrong.
+
+If a step fails, the last line of the log says how far it got: no `saw` is the announcing or the search, `could not open` is the connection or the PSM, `opened` and then no `bytes` line is the channel itself.
 
 ## Known gaps
 
 - Spotify's specification for Business apps lists `product` on `/me` (the Premium note) and `linked_from` on a track (how the player knows a relinked track is the one it lined up). No real answer has been looked at. Look at one on the first run with a real account, without pasting it into an AI tool.
 - The token handling in `apps/native/src/lib/spotify.ts` has no automated test. Check by hand: sign in to search, choose a speaker, and see that the music still plays after the first refresh (within the hour); take the app's access away under Apps in the Spotify account and see that the app asks to sign in again.
-- Spotify's rules for showing its content are met where a song plays and on a song's sheet. Still open: search results, the recap and the pick-a-song screens show covers and titles without a link back to Spotify; the link always says "Open Spotify" and does not change to "Get Spotify free" on a phone without the Spotify app; an explicit badge is not shown (South Korea requires one).
-- Spotify's Developer Terms ask for an end-user agreement with five fixed points, and for the privacy policy to be shown before sign-up. The site has the privacy page. The app does not link it and there is no agreement.
+- Spotify's logo, its link and the explicit mark were checked by the type-checker only, not on a screen. Look at them in the gallery (`/gallery?only=now,queue,spotify,explicit,song,your,pick,playlists,nearby,recap,duel,legal`). On a real phone: the link says "Open Spotify" with the Spotify app installed and "Get Spotify free" without it, on iOS and on Android, and it changes after the app is installed; a phone set to the region South Korea shows the "19" badge. Both need a build made after `expo prebuild`: the question to the phone is in the native projects. What is still open against Spotify's rules is in TECH.md.
+- The terms of use and the privacy policy are written by the maker, not by a lawyer. The app's links to them lead to the website, which is not live. Check after a sign-out that the member's picture is gone for the others in the fissa, and their name too when it came from Spotify: they are then "Someone", and Settings says "Not set". A name typed on the name screen stays.
+- Two apps with different protocol numbers have never met (ADR-0011). The tests make up an invite and a beacon with a number one higher and one lower. Before the first release that raises `PROTOCOL`: put a build of the release before it next to the new one, and see that each lists the other's party and says who has to update.
+- The tablet layout was looked at on iPad simulators only, with made-up songs. Not looked at: the Mac (the iPad app in a window), an iPad window made small or beside another app, an Android tablet, a duel in the two columns of the Queue tab, and any screen that needs a Spotify sign-in (the speaker list, search results, playlists).
+- Deleting a party (ADR-0012) was tested on one machine, with made-up songs. The 30 days were never waited for: the tests start the app with a life of 10 milliseconds. Not checked on a phone: that a leave takes the party out of `fissa.sqlite` and the file next to it (look for a title with `strings` in a simulator's app folder, before and after), and that an app updated from a build before this rule deletes the parties that build left behind at its first start.
+- A member who leaves and joins the same party again was tested between two devices on one machine and over a made-up link. Not tried on phones. Do it once on two: add a song, leave, join again from the list. The song must be back as "yours", the other phone must show the member as here again, and a new song from the member must show on the other phone. Then once more with the member out of reach when they leave (Wi-Fi and Bluetooth off): after they join again it takes about two seconds longer before the other phone shows them as here.
 - No automated test drives the screens.
 - Nothing has run on a real phone yet.
+- The radio was compiled and never run: no Bluetooth has carried a link. Not known, until the list above was gone through: whether an iPhone and an Android phone open a channel to each other both ways round, whether Android's filter on a part of a UUID finds an iPhone's announcement on every phone, how long a link takes to come up, and what a long party does to the battery.
 
 <!-- MANUAL ADDITIONS START -->
 <!-- MANUAL ADDITIONS END -->

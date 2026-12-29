@@ -7,6 +7,7 @@ import { Button } from "@/components/Button";
 import { Cover } from "@/components/Cover";
 import { Icon } from "@/components/Icon";
 import { Sheet } from "@/components/Sheet";
+import { SpotifyLink } from "@/components/SpotifyLink";
 import { Text } from "@/components/Text";
 import { act } from "@/lib/party";
 import { useColors } from "@/lib/theme";
@@ -128,6 +129,7 @@ export function VotedOutSheet({ out, signedIn, queued, onClose, onFind }: Props)
           <Text tone="muted" variant="small">
             The room voted it down.
           </Text>
+          <SpotifyLink track={shown.track.id} />
         </View>
       </View>
 
@@ -172,7 +174,7 @@ export function VotedOutSheet({ out, signedIn, queued, onClose, onFind }: Props)
 
 const styles = StyleSheet.create({
   song: { flexDirection: "row", alignItems: "center", gap: 14 },
-  text: { flex: 1, gap: 4 },
+  text: { flex: 1, gap: 8 },
   spot: { flexDirection: "row", alignItems: "center", gap: 10 },
   picks: { gap: 4 },
 });

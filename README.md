@@ -37,9 +37,20 @@ scripts/
   gates.sh       every check a change has to pass
 ```
 
-Still to come: the Bluetooth link, layouts for a tablet and a large window, a first store build, and the cut-over from version 4.
+Built and not yet tried where it counts: the Bluetooth link has never met a radio, and nobody has signed in to Spotify from this app on a real phone. `docs/steering/QA.md` lists what to try with two phones. Still to come: a first store build and the cut-over from version 4.
 
-To put the site live: turn Pages on in the repository's settings with GitHub Actions as the source (it deploys from `main`), then build the app with `EXPO_PUBLIC_JOIN_PAGE` set to the site's `/j` page, so invite links and QR codes lead there.
+## Releasing
+
+Version 5 replaces version 4 in the stores under the same names: bundle identifier `org.reactjs.native.example.fissa`, Android package `com.fissa`, URL scheme `com.fissa` (which is also the Spotify redirect), and the same EAS project.
+
+1. **Version numbers.** `eas.json` takes the build number from EAS (`appVersionSource: remote`). Version 4's last Android version code was 4006, and Play refuses a lower one. Set the number once, above that, before the first build: `eas build:version:set --platform android`. Do the same for iOS if App Store Connect holds a higher build number than EAS knows.
+2. **Build.** In `apps/native`: `eas build --profile preview --platform all` for a build to put on your own phones, `--profile production` for the stores. The builder installs Rust itself (`scripts/eas-rust.sh`). Set `EXPO_PUBLIC_JOIN_PAGE` and, when the site is not at the default address, `EXPO_PUBLIC_SITE` in the profile or in EAS.
+3. **Try it on two phones** before the stores see it: the checklists in `docs/steering/QA.md`.
+4. **Spotify's dashboard.** See "The Spotify app" below. The redirect URI does not change.
+5. **Store listings.** Both stores ask again what the app collects and why it uses Bluetooth, the local network and the camera. The privacy policy and the terms of use are the site's `/privacy` and `/terms`.
+6. **The cut-over.** Tag what `main` is now (`git tag v4 origin/main && git push origin v4`), then make `main` this branch. That is not a fast-forward: `main` on GitHub was rewritten after this branch left it, so the two share no commit. Either push this branch over it (`git push origin rebuild:main --force-with-lease`, the tag keeps version 4) or merge with `--allow-unrelated-histories`. Pages deploys from `main`, so the site goes live with that push once Pages is on. Version 4's server can be switched off when the stores have rolled version 5 out; a phone that still runs version 4 stops working then.
+
+To put the site live: turn Pages on in the repository's settings with GitHub Actions as the source (it deploys from `main`), then build the app with `EXPO_PUBLIC_JOIN_PAGE` set to the site's `/j` page, so invite links and QR codes lead there. The app's links to the terms of use and the privacy policy lead to the site already: to `EXPO_PUBLIC_SITE`, or to `https://xiduzo.github.io/t3-fissa` without it.
 
 ## Working on it
 
@@ -96,6 +107,10 @@ Spotify shows the name on its sign-in page.
 | Website      | The address of the site, once it is live |
 | Redirect URI | `com.fissa://redirect` |
 | APIs used    | Web API |
+
+A review can ask for two more addresses: the terms of use are the site's `/terms`
+and the privacy policy its `/privacy`. The app links both, so the site has to be
+live first. The stores ask for the privacy policy's address too.
 
 Spotify's [Developer Policy](https://developer.spotify.com/policy) sets the limits for
 these words: the name must not begin with "Spot" or sound like Spotify, and nothing
