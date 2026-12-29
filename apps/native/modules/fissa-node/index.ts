@@ -312,8 +312,8 @@ export interface View {
 export interface Account {
   name: string;
   image: string | null;
-  /** Only a Premium account can play. */
-  premium: boolean;
+  /** Only a Premium account can play. `null` when Spotify does not say which kind this is. */
+  premium: boolean | null;
 }
 
 /** A speaker Spotify can play on. */

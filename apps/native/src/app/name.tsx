@@ -180,9 +180,7 @@ function NameForm({
                 hint={
                   account === null
                     ? "Search songs and add from your playlists"
-                    : account.premium
-                      ? `${account.name === "" ? "Your account" : account.name} · Premium, can be the speaker`
-                      : `${account.name === "" ? "Your account" : account.name} · not Premium, can't be the speaker`
+                    : `${account.name === "" ? "Your account" : account.name}${premiumNote(account.premium)}`
                 }
                 icon="music"
                 label="Spotify is connected"
@@ -240,6 +238,12 @@ function NameForm({
       </Screen>
     </KeyboardAvoidingView>
   );
+}
+
+/** What the account can do, after its name. Nothing when Spotify did not say which kind it is. */
+function premiumNote(premium: boolean | null): string {
+  if (premium === null) return "";
+  return premium ? " · Premium, can be the speaker" : " · not Premium, can't be the speaker";
 }
 
 const styles = StyleSheet.create({

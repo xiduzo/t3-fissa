@@ -368,7 +368,38 @@ async fn me_says_who_is_signed_in_and_whether_they_can_play() {
 
     assert_eq!(me.name, "Mila");
     assert_eq!(me.image.as_deref(), Some("https://i.scdn.co/image/mila"));
-    assert!(me.premium);
+    assert_eq!(me.premium, Some(true));
+}
+
+#[tokio::test]
+async fn me_does_not_guess_about_premium_when_spotify_leaves_the_product_out() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "display_name": "Mila" })))
+        .mount(&server)
+        .await;
+
+    let me = client.me().await.expect("Spotify answered");
+
+    assert_eq!(me.premium, None);
+}
+
+#[tokio::test]
+async fn me_says_a_free_account_cannot_play() {
+    let (server, client) = spotify().await;
+    Mock::given(method("GET"))
+        .and(path("/me"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "display_name": "Mila", "product": "free" })),
+        )
+        .mount(&server)
+        .await;
+
+    let me = client.me().await.expect("Spotify answered");
+
+    assert_eq!(me.premium, Some(false));
 }
 
 #[tokio::test]
@@ -380,7 +411,8 @@ async fn playlists_are_read_with_their_cover_and_size() {
             "items": [
                 { "id": "p1", "name": "Friday night", "images": [{ "url": "cover" }], "tracks": { "total": 42 } },
                 null,
-                { "id": "p2", "name": "Empty", "images": null }
+                { "id": "p2", "name": "Empty", "images": null },
+                { "id": "p3", "name": "Named the new way", "images": [], "items": { "total": 7 } }
             ]
         })))
         .mount(&server)
@@ -388,7 +420,8 @@ async fn playlists_are_read_with_their_cover_and_size() {
 
     let playlists = client.playlists().await.expect("Spotify answered");
 
-    assert_eq!(playlists.len(), 2);
+    assert_eq!(playlists.len(), 3);
+    assert_eq!(playlists[2].tracks, 7);
     assert_eq!(playlists[0].name, "Friday night");
     assert_eq!(playlists[0].image.as_deref(), Some("cover"));
     assert_eq!(playlists[0].tracks, 42);
@@ -399,12 +432,14 @@ async fn playlists_are_read_with_their_cover_and_size() {
 async fn a_playlist_gives_its_tracks_and_leaves_out_what_cannot_be_queued() {
     let (server, client) = spotify().await;
     Mock::given(method("GET"))
-        .and(path("/playlists/p1/tracks"))
+        .and(path("/playlists/p1/items"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "items": [
-                { "track": track_json() },
-                { "track": null },
-                { "track": { "id": null, "name": "A local file", "duration_ms": 1 } }
+                { "item": track_json() },
+                { "item": null },
+                { "item": { "id": null, "name": "A local file", "duration_ms": 1 } },
+                // What Spotify called it until February 2026.
+                { "track": track_json() }
             ]
         })))
         .mount(&server)
@@ -415,8 +450,9 @@ async fn a_playlist_gives_its_tracks_and_leaves_out_what_cannot_be_queued() {
         .await
         .expect("Spotify answered");
 
-    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks.len(), 2);
     assert_eq!(tracks[0].id, song());
+    assert_eq!(tracks[1].id, song());
 }
 
 #[tokio::test]

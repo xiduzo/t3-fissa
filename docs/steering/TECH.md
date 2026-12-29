@@ -57,6 +57,11 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
 - **No secrets in the repository.** The Spotify client id is public by design
   (PKCE has no client secret).
 - **Spotify is the only music source.** There is no abstraction for other providers.
+- **The Spotify client is our own.** `crates/fissa-node/src/spotify.rs` calls the
+  thirteen endpoints the party needs and turns each refusal into an error the
+  player acts on. `rspotify` was looked at in December 2026 and not taken: it is in
+  maintenance mode, it wants to hold the token, and it covers a hundred endpoints
+  we do not call.
 
 ## Checks
 
@@ -87,6 +92,13 @@ The native build compiles `crates/fissa-mobile` itself. Nothing binary is checke
 - **Spotify's playback state lags.** What the Web API reports can trail the speaker
   by seconds. Test player changes against a real Spotify device, not only the
   stand-in.
+- **Spotify changes its Web API, and says so only in its changelog.** In February
+  2026 it moved `GET /playlists/{id}/tracks` to `/items`, renamed `track` to `item`
+  and `tracks` to `items` in playlist answers, capped a search at 10 results, and
+  took `product` out of `/me` and `linked_from` out of a track for some apps. The
+  client reads both names and treats a missing `product` as unknown. Read
+  [the changelog](https://developer.spotify.com/documentation/web-api/references/changes/february-2026)
+  before a release, and again when a call that worked starts to fail.
 - **A track in Spotify's own queue cannot be taken out.** The player puts one track
   there at a time and writes it down first
   ([ADR-0007](../adr/0007-the-next-track-is-lined-up-in-the-players-log.md)). Do not

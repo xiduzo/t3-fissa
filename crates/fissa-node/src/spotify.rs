@@ -81,8 +81,10 @@ pub struct Track {
 pub struct Account {
     pub name: String,
     pub image: Option<String>,
-    /// Only a Premium account can play.
-    pub premium: bool,
+    /// Only a Premium account can play. `None` when Spotify does not say
+    /// which kind the account is: it left `product` out of some answers in
+    /// February 2026, and then only a refused play tells.
+    pub premium: Option<bool>,
 }
 
 /// One of the account's playlists.
@@ -287,7 +289,7 @@ impl Spotify {
         Ok(Account {
             name: me.display_name.unwrap_or_default(),
             image: me.images.into_iter().next().map(|image| image.url),
-            premium: me.product.as_deref() == Some("premium"),
+            premium: me.product.map(|product| product == "premium"),
         })
     }
 
@@ -312,7 +314,7 @@ impl Spotify {
     /// See [`Error`].
     pub async fn playlist_tracks(&self, playlist: &str) -> Result<Vec<Track>, Error> {
         let request = self
-            .request(Method::GET, &format!("/playlists/{playlist}/tracks"))
+            .request(Method::GET, &format!("/playlists/{playlist}/items"))
             .query(&[("limit", "50")]);
         let page: wire::Entries = answered(request.send().await?)
             .await
@@ -325,7 +327,7 @@ impl Spotify {
         Ok(page
             .items
             .into_iter()
-            .filter_map(|entry| entry.track?.try_into().ok())
+            .filter_map(|entry| entry.item.or(entry.track)?.try_into().ok())
             .collect())
     }
 
@@ -424,9 +426,13 @@ mod wire {
     }
 
     /// An entry of a playlist. A local file has no id, and an entry whose
-    /// track Spotify removed has no track at all.
+    /// track Spotify removed has no track at all. Spotify renamed `track` to
+    /// `item` in February 2026; both are read.
     #[derive(Deserialize)]
     pub(super) struct Entry {
+        #[serde(default)]
+        pub(super) item: Option<Loose>,
+        #[serde(default)]
         pub(super) track: Option<Loose>,
     }
 
@@ -481,6 +487,11 @@ mod wire {
         id: String,
         name: String,
         images: Option<Vec<Image>>,
+        /// How many tracks it holds: `items` since February 2026, `tracks`
+        /// before.
+        #[serde(default)]
+        items: Option<Total>,
+        #[serde(default)]
         tracks: Option<Total>,
     }
 
@@ -498,7 +509,10 @@ mod wire {
                     .images
                     .and_then(|images| images.into_iter().next())
                     .map(|image| image.url),
-                tracks: playlist.tracks.map_or(0, |tracks| tracks.total),
+                tracks: playlist
+                    .items
+                    .or(playlist.tracks)
+                    .map_or(0, |tracks| tracks.total),
             }
         }
     }
