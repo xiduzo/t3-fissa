@@ -9,6 +9,17 @@ public class FissaNodeModule: Module {
   private static let calls = DispatchQueue(
     label: "com.fissa.node.calls", qos: .userInitiated, attributes: .concurrent)
 
+  /// Tells the node where the devices are that the finder hears of.
+  private let finder = RoomFinder { id, address in
+    let request: [String: Any] = ["peer": id, "addresses": [address]]
+    guard let json = try? JSONSerialization.data(withJSONObject: request),
+      let text = String(data: json, encoding: .utf8)
+    else { return }
+    FissaNodeModule.calls.async {
+      _ = FissaNodeModule.answer("know", text)
+    }
+  }
+
   public func definition() -> ModuleDefinition {
     Name("FissaNode")
 
@@ -25,6 +36,29 @@ public class FissaNodeModule: Module {
       Self.calls.async {
         promise.resolve(Self.answer(op, request))
       }
+    }
+
+    // Announces the node on the local network and finds the others in the
+    // room. `id` is the node's own id, `port` where it listens.
+    Function("findRoom") { (id: String, port: Int) in
+      guard let port = UInt16(exactly: port) else { return }
+      self.finder.start(id: id, port: port)
+    }
+
+    Function("leaveRoom") {
+      self.finder.stop()
+    }
+
+    OnAppEntersBackground {
+      self.finder.pause()
+    }
+
+    OnAppEntersForeground {
+      self.finder.resume()
+    }
+
+    OnDestroy {
+      self.finder.stop()
     }
   }
 
