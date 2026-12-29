@@ -101,6 +101,9 @@ pub struct Waiting {
     /// Until when the party cannot vote it out, in milliseconds since 1970
     /// on the player's clock.
     pub shielded_until_ms: Option<u64>,
+    /// The player handed it to its speaker: it plays next, whatever the
+    /// votes do from here. Only the first track of the queue can be.
+    pub lined_up: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -404,6 +407,7 @@ fn queue(party: &Party, me: &VerifyingKey, now: u64) -> Vec<Waiting> {
                 boost: queued.boost,
                 tags: super::market::tags(party, queued, now),
                 shielded_until_ms: queued.shielded_until.map(|until| until / 1_000),
+                lined_up: queued.lined_up,
             }
         })
         .collect()

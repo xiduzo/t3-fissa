@@ -48,16 +48,16 @@ use crate::node::{self, Fissa, Node};
 const MOST_PARTIES: usize = 32;
 
 /// Covers come from here. Anything else in a beacon is left out.
-const COVERS: &str = "https://i.scdn.co/";
+pub(super) const COVERS: &str = "https://i.scdn.co/";
 
 /// The most characters of a track's name and of an artist's that are kept.
-const TRACK_LENGTH: usize = 100;
+pub(super) const TRACK_LENGTH: usize = 100;
 
 /// The most artists of a track that are kept.
-const MOST_ARTISTS: usize = 5;
+pub(super) const MOST_ARTISTS: usize = 5;
 
 /// The most characters of a cover's address. Spotify's are about 64.
-const COVER_LENGTH: usize = 200;
+pub(super) const COVER_LENGTH: usize = 200;
 
 /// How often a party is announced and how long it is remembered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

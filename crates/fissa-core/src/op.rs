@@ -163,6 +163,22 @@ pub enum Action {
         track: TrackId,
         term: u64,
         duration_ms: u32,
+        /// How far into the track the speaker was when the player wrote
+        /// this, in milliseconds. More than 0 when the speaker moved on to a
+        /// lined-up track by itself: the play began that long before the
+        /// entry's time. Left out of the entry when it is 0.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        progress_ms: u32,
+    },
+    /// The player fixed the track that follows the one that plays, and
+    /// handed it to its speaker's own queue. Counts only from the member who
+    /// holds `term`, and only the first one after a `TrackStarted`: what a
+    /// speaker has in its queue cannot be taken out again. `duration_ms` is
+    /// the track's length as Spotify gives it.
+    TrackLinedUp {
+        track: TrackId,
+        term: u64,
+        duration_ms: u32,
     },
     /// The player took a waiting track out: the party voted it down. Counts
     /// only from the member who holds `term`. The track's next round starts.
@@ -213,6 +229,14 @@ pub enum Action {
         a_votes: u32,
         b_votes: u32,
     },
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands the field over by reference"
+)]
+const fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 /// One entry of a member's log, with its signature already checked.

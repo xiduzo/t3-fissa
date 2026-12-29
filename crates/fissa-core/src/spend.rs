@@ -21,6 +21,9 @@
 //!   the player's answer. Only for the three members with the most points.
 //!   The host can still skip it.
 //!
+//! Nothing can be bought for a track the player lined up: it plays next as
+//! it is, so the points would buy nothing.
+//!
 //! Nothing is refunded: a boost on a track that is then taken back is spent.
 //!
 //! The player judges with [`Party::may_buy`] and its own clock. The fold does
@@ -95,6 +98,8 @@ pub enum Refusal {
     AlreadyCalled,
     /// Nothing plays, or what plays has too little left to hold a duel.
     TooLate,
+    /// The player lined the track up: it plays next as it is.
+    LinedUp,
 }
 
 impl Refusal {
@@ -112,6 +117,7 @@ impl Refusal {
             Self::NothingAfter => "nothing-after",
             Self::AlreadyCalled => "duel-already-called",
             Self::TooLate => "duel-too-late",
+            Self::LinedUp => "lined-up",
         }
     }
 }
@@ -157,6 +163,10 @@ impl Party {
                 .ok_or(Refusal::NotWaiting)?;
             if queued.added_by != *member {
                 return Err(Refusal::NotYours);
+            }
+            // It plays next whatever is bought for it.
+            if queued.lined_up {
+                return Err(Refusal::LinedUp);
             }
         }
         match buys {

@@ -4,12 +4,21 @@
 //! on Spotify, records it in the party, and asks again. Every device that
 //! may play runs the loop: most of the time it waits, and it takes over when
 //! the player goes quiet.
+//!
+//! Near the end of a track the loop hands the next one to the speaker's own
+//! queue, so the speaker moves on by itself if this device misses the
+//! moment. The line-up is written to the party before the speaker is asked:
+//! a loop that restarts in between finds it there and does not hand the
+//! track over a second time.
 
 use std::convert::Infallible;
 use std::future::Future;
 use std::time::Duration;
 
-use fissa_core::{step, Action, Step, TrackId};
+use fissa_core::{
+    follow, may_line_up, step, Action, Follow, Followed, Heard, Step, TrackId, Tried, LOOK_EVERY,
+};
+use p2panda_core::Hash;
 use thiserror::Error;
 
 use crate::node::{self, now, Fissa};
@@ -28,6 +37,16 @@ pub trait Speaker {
 
     /// Stops the music.
     fn pause(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send;
+
+    /// What the speaker is doing. `None` when it has nothing on.
+    fn heard(&self) -> impl Future<Output = Result<Option<Heard>, spotify::Error>> + Send;
+
+    /// Adds a track to the speaker's own queue: it plays after the current
+    /// one, and cannot be taken out again.
+    fn queue(&self, track: &TrackId) -> impl Future<Output = Result<(), spotify::Error>> + Send;
+
+    /// Skips to the next track in the speaker's own queue.
+    fn next(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send;
 }
 
 /// Spotify, playing on one chosen device or on whichever is active.
@@ -48,7 +67,55 @@ impl Speaker for OnSpotify {
     async fn pause(&self) -> Result<(), spotify::Error> {
         self.spotify.pause().await
     }
+
+    async fn heard(&self) -> Result<Option<Heard>, spotify::Error> {
+        let playback = self.spotify.playback().await?;
+        Ok(playback.map(|playback| Heard {
+            track: playback.track,
+            progress_ms: playback.progress_ms,
+            playing: playback.is_playing,
+        }))
+    }
+
+    async fn queue(&self, track: &TrackId) -> Result<(), spotify::Error> {
+        self.spotify.queue(track, self.device.as_deref()).await
+    }
+
+    async fn next(&self) -> Result<(), spotify::Error> {
+        self.spotify.next(self.device.as_deref()).await
+    }
 }
+
+/// What this run of the loop knows about its speaker that the party does
+/// not say. A loop that starts again knows none of it, and believes the
+/// party.
+#[derive(Default)]
+struct Memory {
+    /// The line-up `tried` is about.
+    line_up: Option<Hash>,
+    tried: Tried,
+    /// A track Spotify does not know: it cannot be lined up.
+    unknown: Option<TrackId>,
+}
+
+impl Memory {
+    fn tried(&self, line_up: Hash) -> Tried {
+        if self.line_up == Some(line_up) {
+            self.tried
+        } else {
+            Tried::default()
+        }
+    }
+
+    fn remember(&mut self, line_up: Hash, tried: Tried) {
+        self.line_up = Some(line_up);
+        self.tried = tried;
+    }
+}
+
+/// How long the loop waits before it asks again whether a track can be
+/// lined up, when the speaker was not ready for it.
+const ASK_AGAIN: Duration = Duration::from_secs(2);
 
 /// Why the loop stopped. Each of these needs the app or its user.
 #[derive(Debug, Error)]
@@ -86,6 +153,7 @@ pub async fn run(
 ) -> Result<Infallible, Stopped> {
     let me = fissa.me();
     let mut changes = fissa.changes();
+    let mut memory = Memory::default();
     loop {
         // Mark the party as seen before reading it, so a change that lands
         // while this turn is busy wakes the next wait.
@@ -107,6 +175,24 @@ pub async fn run(
                     track,
                     term,
                     duration_ms,
+                    progress_ms: 0,
+                }
+            }
+            Step::LineUp {
+                track,
+                term,
+                playing,
+            } => {
+                let lined_up = line_up(fissa, speaker, &mut memory, track, term, &playing).await?;
+                if !lined_up {
+                    wait(Some(now() + micros(ASK_AGAIN)), &mut changes).await;
+                }
+                continue;
+            }
+            Step::Follow(handed) => {
+                match followed(speaker, &mut memory, handed, &mut changes).await? {
+                    Some(started) => started,
+                    None => continue,
                 }
             }
             Step::Drop { track, term } => Action::TrackDropped { track, term },
@@ -149,6 +235,124 @@ pub async fn run(
             }
         };
         fissa.act(action).await?;
+    }
+}
+
+fn micros(time: Duration) -> u64 {
+    u64::try_from(time.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// Fixes the next track and hands it to the speaker's own queue. Says
+/// whether it did: `false` when the speaker is not ready for it, or Spotify
+/// does not know the track.
+///
+/// The line-up is written before the speaker is asked. If the speaker then
+/// refuses, the loop remembers, and starts the track itself when its time
+/// comes.
+async fn line_up(
+    fissa: &Fissa,
+    speaker: &impl Speaker,
+    memory: &mut Memory,
+    track: TrackId,
+    term: u64,
+    playing: &TrackId,
+) -> Result<bool, Stopped> {
+    if memory.unknown.as_ref() == Some(&track) {
+        return Ok(false);
+    }
+    let heard = match speaker.heard().await {
+        Ok(heard) => heard,
+        Err(spotify::Error::SignedOut) => return Err(Stopped::SignedOut),
+        // Not now: the track is started as before if this goes on.
+        Err(_) => return Ok(false),
+    };
+    if !may_line_up(heard.as_ref(), playing) {
+        return Ok(false);
+    }
+    let duration_ms = match speaker.duration_ms(&track).await {
+        Ok(duration_ms) => duration_ms,
+        Err(spotify::Error::SignedOut) => return Err(Stopped::SignedOut),
+        Err(spotify::Error::Unexpected(
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::BAD_REQUEST,
+        )) => {
+            memory.unknown = Some(track);
+            return Ok(false);
+        }
+        Err(_) => return Ok(false),
+    };
+    let action = Action::TrackLinedUp {
+        track: track.clone(),
+        term,
+        duration_ms,
+    };
+    let lined_up = fissa.act(action).await?;
+    let failed = speaker.queue(&track).await.is_err();
+    let tried = Tried {
+        failed,
+        skipped_at: None,
+    };
+    memory.remember(lined_up.id, tried);
+    Ok(true)
+}
+
+/// Looks at the speaker and does what [`follow`] says about the track that
+/// was lined up. Gives the play to record, or `None` when there is none yet.
+async fn followed(
+    speaker: &impl Speaker,
+    memory: &mut Memory,
+    handed: Follow,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+) -> Result<Option<Action>, Stopped> {
+    let tried = memory.tried(handed.line_up);
+    let heard = match speaker.heard().await {
+        Ok(heard) => heard,
+        Err(spotify::Error::SignedOut) => return Err(Stopped::SignedOut),
+        Err(spotify::Error::SlowDown(time)) => {
+            tokio::time::sleep(time).await;
+            return Ok(None);
+        }
+        // The speaker cannot be seen now. Look again in a moment.
+        Err(_) => {
+            wait(Some(now() + LOOK_EVERY), changes).await;
+            return Ok(None);
+        }
+    };
+    match follow(&handed, heard.as_ref(), tried, now()) {
+        Followed::Started { progress_ms } => Ok(Some(Action::TrackStarted {
+            track: handed.handed,
+            term: handed.term,
+            duration_ms: handed.duration_ms,
+            progress_ms,
+        })),
+        Followed::Start => {
+            let Some(track) = handed.wanted else {
+                // The speaker is on a track the party took out, and nothing
+                // else waits.
+                let _ = speaker.pause().await;
+                wait(None, changes).await;
+                return Ok(None);
+            };
+            let duration_ms = start(speaker, &track).await?;
+            Ok(Some(Action::TrackStarted {
+                track,
+                term: handed.term,
+                duration_ms,
+                progress_ms: 0,
+            }))
+        }
+        Followed::Skip => {
+            let failed = speaker.next().await.is_err();
+            let tried = Tried {
+                failed,
+                skipped_at: Some(now()),
+            };
+            memory.remember(handed.line_up, tried);
+            Ok(None)
+        }
+        Followed::Look { at } => {
+            wait(Some(at), changes).await;
+            Ok(None)
+        }
     }
 }
 

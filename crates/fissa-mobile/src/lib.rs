@@ -398,6 +398,9 @@ fn app() -> Result<Arc<App>, Fault> {
 /// Starts the node, or says who this device is when it already runs. The
 /// app keeps the returned secret in secure storage and passes it back on
 /// the next launch, so the device stays the same member.
+///
+/// `port` is the UDP port the node listens on over IPv4, for the app to
+/// announce with the phone's own Bonjour or NSD.
 fn start(request: &Start) -> Result<Value, Fault> {
     let mut running = APP.lock().unwrap_or_else(PoisonError::into_inner);
     let app = if let Some(app) = running.as_ref() {
@@ -412,7 +415,7 @@ fn start(request: &Start) -> Result<Value, Fault> {
         app
     };
     drop(running);
-    Ok(json!({ "me": app.me().to_hex(), "secret": hex(&app.secret()) }))
+    Ok(json!({ "me": app.me().to_hex(), "secret": hex(&app.secret()), "port": app.port() }))
 }
 
 fn hex(bytes: &[u8]) -> String {

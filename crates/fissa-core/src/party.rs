@@ -16,6 +16,10 @@
 //!   holder of its term. They are ordered by term, then by position in the
 //!   player's log. Each one ends the track's round. The last play is what is
 //!   playing now.
+//! - **Line-up.** The first `TrackLinedUp` a player wrote after the last
+//!   play fixes the track that plays next, whatever the votes say later. It
+//!   counts while its author is the player and until the next play. See
+//!   [`LinedUp`].
 //! - **Tracks.** In a round, a track belongs to whoever added it first for
 //!   that round, among the adds that were not taken back. With no add for the
 //!   round, it still belongs to its owner of the round before.
@@ -112,7 +116,9 @@ pub struct Play {
     pub track: TrackId,
     pub by: VerifyingKey,
     pub term: u64,
-    /// The player's clock when it started, in microseconds.
+    /// The player's clock when it started, in microseconds. For a track
+    /// the speaker moved on to by itself: the time the player wrote it down,
+    /// less how far in the speaker was.
     pub started_at: u64,
     pub duration_ms: u32,
     pub skipped: bool,
@@ -129,6 +135,27 @@ impl Play {
         self.started_at
             .saturating_add(u64::from(self.duration_ms).saturating_mul(1_000))
     }
+}
+
+/// The track the player handed to its speaker's own queue, to follow the
+/// one that plays.
+///
+/// A speaker cannot be told to forget a track in its queue, so from here on
+/// the next track is fixed. Only a line-up of the player counts: a new
+/// player has another speaker, with nothing in its queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinedUp {
+    /// Id of the `TrackLinedUp` operation.
+    pub id: Hash,
+    pub track: TrackId,
+    pub term: u64,
+    /// The track's length as Spotify gave it to the player.
+    pub duration_ms: u32,
+    /// The player's clock when it lined the track up, in microseconds.
+    pub at: u64,
+    /// `false` when the track stopped waiting since: it was taken back, or
+    /// its owner was removed or went home with it. The speaker still has it.
+    pub stands: bool,
 }
 
 /// A track waiting to be played.
@@ -149,6 +176,8 @@ pub struct Queued {
     pub shielded_until: Option<u64>,
     /// A member bought a duel for this track and it has not happened yet.
     pub duel_called: bool,
+    /// The player lined it up: it plays next, whatever happens to its score.
+    pub lined_up: bool,
 }
 
 /// Why a track is at the front of the queue.
@@ -171,6 +200,9 @@ pub struct Party {
     pub plays: Vec<Play>,
     /// What plays next, first to last.
     pub queue: Vec<Queued>,
+    /// The track the player's speaker moves on to by itself, if the player
+    /// lined one up after the last play.
+    pub lined_up: Option<LinedUp>,
     /// Spends waiting for the player's answer, oldest first.
     pub unsettled: Vec<Unsettled>,
     /// The spends the players accepted, in the order they were accepted.
@@ -306,6 +338,9 @@ impl Party {
             Some(Closing {
                 how: Ending::Now, ..
             }) => true,
+            // A track that was lined up starts by itself, whatever the
+            // ending says: the party is not over before it.
+            Some(_) if self.lined_up.as_ref().is_some_and(|next| next.stands) => false,
             Some(_) => self.idle(now) && (self.queue.is_empty() || !self.may_start(now)),
         }
     }
@@ -349,6 +384,7 @@ impl Party {
             opened,
             closed,
             plays_since_duel,
+            lined,
         } = played(&records(&ops, &holders), &adds, &votes, &skipped);
 
         // Votes received. A vote for a round the track has not reached earns
@@ -381,6 +417,7 @@ impl Party {
         let bought = Bought::of(&spent, &duels);
         let by_score = waiting(&adds, &votes, &rounds, playing, &bought.boosts);
         let mut queue = queue(by_score, &bought, &rounds, current);
+        let lined_up = lined_up(lined, &holders, &rounds, &mut queue);
         let calls = duel::calls(&spent, &opened, |track, round| {
             rounds.get(track).copied().unwrap_or_default() == round
                 && queue.iter().any(|queued| queued.track == *track)
@@ -407,6 +444,7 @@ impl Party {
             player: player(&ops, &holders),
             plays,
             queue,
+            lined_up,
             unsettled,
             spent,
             duels,
@@ -486,6 +524,50 @@ struct Played<'a> {
     /// The first close of each duel.
     closed: BTreeMap<Hash, Closed<'a>>,
     plays_since_duel: u32,
+    /// The first line-up since the last play, and the round its track was
+    /// in then.
+    lined: Option<(&'a Op, u32)>,
+}
+
+/// The line-up that counts, if there is one. Its track goes to the head of
+/// the queue.
+fn lined_up(
+    lined: Option<(&Op, u32)>,
+    holders: &BTreeMap<u64, VerifyingKey>,
+    rounds: &BTreeMap<&TrackId, u32>,
+    queue: &mut Vec<Queued>,
+) -> Option<LinedUp> {
+    let (op, round) = lined?;
+    let Action::TrackLinedUp {
+        track,
+        term,
+        duration_ms,
+    } = &op.action
+    else {
+        return None;
+    };
+    // A new player has another speaker, with nothing in its queue.
+    if holders.keys().next_back() != Some(term) {
+        return None;
+    }
+    let same_round = rounds.get(track).copied().unwrap_or_default() == round;
+    let waits = queue
+        .iter()
+        .position(|queued| queued.track == *track)
+        .filter(|_| same_round);
+    if let Some(at) = waits {
+        let mut next = queue.remove(at);
+        next.lined_up = true;
+        queue.insert(0, next);
+    }
+    Some(LinedUp {
+        id: op.id,
+        track: track.clone(),
+        term: *term,
+        duration_ms: *duration_ms,
+        at: op.timestamp,
+        stands: waits.is_some(),
+    })
 }
 
 /// When each member added the tracks that use a spot, oldest first.
@@ -545,6 +627,7 @@ fn queue<'a>(
                 pinned: place.map(|place| bought.front[place].1),
                 shielded_until: bought.shields.get(&at).copied(),
                 duel_called: false,
+                lined_up: false,
             };
             Some((place.unwrap_or(usize::MAX), queued))
         })
@@ -615,6 +698,7 @@ fn played<'a>(
         opened: Vec::new(),
         closed: BTreeMap::new(),
         plays_since_duel: 0,
+        lined: None,
     };
     for op in records {
         match &op.action {
@@ -622,6 +706,7 @@ fn played<'a>(
                 track,
                 term,
                 duration_ms,
+                progress_ms,
             } => {
                 let round = played.rounds.entry(track).or_default();
                 let owner = owner_of(adds, track, *round).map(|add| add.author);
@@ -636,7 +721,7 @@ fn played<'a>(
                     track: track.clone(),
                     by: op.author,
                     term: *term,
-                    started_at: op.timestamp,
+                    started_at: op.timestamp.saturating_sub(u64::from(*progress_ms) * 1_000),
                     duration_ms: *duration_ms,
                     skipped: was_skipped,
                     added_by: owner,
@@ -644,6 +729,15 @@ fn played<'a>(
                 });
                 *round += 1;
                 played.plays_since_duel = played.plays_since_duel.saturating_add(1);
+                played.lined = None;
+            }
+            // The first one after a play stands: a speaker cannot be told
+            // to forget what is in its queue.
+            Action::TrackLinedUp { track, .. }
+                if played.lined.is_none() && !played.plays.is_empty() =>
+            {
+                let round = played.rounds.get(track).copied().unwrap_or_default();
+                played.lined = Some((op, round));
             }
             Action::DuelOpened { a, b, .. } if a != b => {
                 let round = |track| played.rounds.get(track).copied().unwrap_or_default();
@@ -821,13 +915,15 @@ fn holders(ops: &BTreeMap<Hash, &Op>) -> BTreeMap<u64, VerifyingKey> {
     holders
 }
 
-/// Every `TrackStarted`, `TrackDropped`, `DuelOpened` and `DuelClosed` from
-/// the holder of its term, in the order the players wrote them.
+/// Every `TrackStarted`, `TrackLinedUp`, `TrackDropped`, `DuelOpened` and
+/// `DuelClosed` from the holder of its term, in the order the players wrote
+/// them.
 fn records<'a>(ops: &BTreeMap<Hash, &'a Op>, holders: &BTreeMap<u64, VerifyingKey>) -> Vec<&'a Op> {
     let mut records: Vec<(u64, u64, Hash, &Op)> = ops
         .values()
         .filter_map(|op| match &op.action {
             Action::TrackStarted { term, .. }
+            | Action::TrackLinedUp { term, .. }
             | Action::TrackDropped { term, .. }
             | Action::DuelOpened { term, .. }
             | Action::DuelClosed { term, .. }

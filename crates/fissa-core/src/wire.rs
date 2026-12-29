@@ -236,6 +236,29 @@ mod tests {
         assert!(matches!(refused, Err(ReadError::TooLarge)), "{refused:?}");
     }
 
+    /// A play written before `progress_ms` existed has no such field. One
+    /// written now with no progress has to be the same bytes, so an older
+    /// app reads it as it always did.
+    #[test]
+    fn a_play_with_no_progress_is_written_as_before() {
+        let play = |progress_ms| Action::TrackStarted {
+            track: TrackId("song".to_owned()),
+            term: 1,
+            duration_ms: 200,
+            progress_ms,
+        };
+        let body = |action| {
+            let entry = written(&SigningKey::generate(), None, action);
+            entry.body.expect("a written entry has a body").to_bytes()
+        };
+        let has_the_field = |body: &[u8]| body.windows(11).any(|part| part == b"progress_ms");
+
+        assert!(!has_the_field(&body(play(0))));
+        assert!(has_the_field(&body(play(1_500))));
+        let read = received(&written(&SigningKey::generate(), None, play(0)));
+        assert_eq!(read.expect("it reads").action, play(0));
+    }
+
     #[test]
     fn the_body_of_a_vote_is_stable() {
         let entry = written(&SigningKey::generate(), None, vote());

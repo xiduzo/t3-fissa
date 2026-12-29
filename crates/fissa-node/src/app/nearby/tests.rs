@@ -63,6 +63,7 @@ fn a_device_finds_a_party_on_its_network_and_joins_it_with_no_invite() {
             track: TrackId("a".to_owned()),
             term: 1,
             duration_ms: 180_000,
+            progress_ms: 0,
         },
     ] {
         host.0.act(&fissa, action).expect("the player writes it");

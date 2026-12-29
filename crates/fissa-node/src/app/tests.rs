@@ -157,6 +157,7 @@ fn the_view_is_what_the_app_reads() {
     assert_eq!(json["queue"][0]["track"]["durationMs"], 180_000);
     assert_eq!(json["queue"][0]["addedByMe"], true);
     assert_eq!(json["queue"][0]["myVote"], serde_json::Value::Null);
+    assert_eq!(json["queue"][0]["linedUp"], false);
     assert_eq!(json["iAmThePlayer"], false);
     assert_eq!(json["nowPlaying"], serde_json::Value::Null);
 }
@@ -463,5 +464,47 @@ fn a_name_is_kept_across_a_restart() {
             name: "Sander".to_owned(),
             image: None
         })
+    );
+}
+
+#[test]
+fn a_screen_can_show_that_the_next_track_is_fixed() {
+    let (app, _) = app();
+    app.host(None).expect("the party starts");
+    for id in ["first", "a", "b"] {
+        app.add(song(id)).expect("a track is added");
+    }
+    // What this device's player loop writes near the end of a track.
+    let fissa = app.fissa().expect("the host is in the party");
+    for action in [
+        Action::ClaimPlayer { term: 1 },
+        Action::TrackStarted {
+            track: TrackId("first".to_owned()),
+            term: 1,
+            duration_ms: 180_000,
+            progress_ms: 0,
+        },
+        Action::TrackLinedUp {
+            track: TrackId("a".to_owned()),
+            term: 1,
+            duration_ms: 180_000,
+        },
+    ] {
+        app.act(&fissa, action).expect("the player writes it");
+    }
+    app.vote("b", Vote::Up).expect("a vote is cast");
+
+    let view = app.view();
+
+    let shown: Vec<(&str, bool, i64)> = view
+        .queue
+        .iter()
+        .map(|waiting| (waiting.track.id.as_str(), waiting.lined_up, waiting.score))
+        .collect();
+    assert_eq!(shown, [("a", true, 0), ("b", false, 1)]);
+    let refused = app.spend(Buy::Boost, Some("a"));
+    assert!(
+        matches!(&refused, Err(error) if error.code() == "lined-up"),
+        "{refused:?}"
     );
 }

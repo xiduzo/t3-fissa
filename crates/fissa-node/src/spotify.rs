@@ -111,6 +111,8 @@ pub struct Device {
 pub struct Playback {
     pub is_playing: bool,
     pub progress_ms: u32,
+    /// The track as it was asked for: Spotify can play another recording in
+    /// its place, under another id.
     pub track: Option<TrackId>,
     pub device: Device,
 }
@@ -204,17 +206,38 @@ impl Spotify {
         answered(request.send().await?).await.map(drop)
     }
 
-    /// Lines a track up to play after the current one. The player does this
-    /// shortly before a track ends, so the music carries on if the device
-    /// then loses its connection.
+    /// Adds a track to the account's own queue, on `device` or on the active
+    /// one: it plays after the current track. The player does this shortly
+    /// before a track ends, so the music carries on if the device then
+    /// misses the moment. A track in that queue cannot be taken out again.
     ///
     /// # Errors
     ///
-    /// See [`Error`].
-    pub async fn queue(&self, id: &TrackId) -> Result<(), Error> {
-        let request = self
+    /// See [`Error`]. [`Error::NoDevice`] when nothing is active.
+    pub async fn queue(&self, id: &TrackId, device: Option<&str>) -> Result<(), Error> {
+        let mut request = self
             .request(Method::POST, "/me/player/queue")
-            .query(&[("uri", uri(id))]);
+            .query(&[("uri", uri(id))])
+            .header(reqwest::header::CONTENT_LENGTH, 0);
+        if let Some(device) = device {
+            request = request.query(&[("device_id", device)]);
+        }
+        answered(request.send().await?).await.map(drop)
+    }
+
+    /// Skips to the next track: the first in the account's own queue, if
+    /// one is there.
+    ///
+    /// # Errors
+    ///
+    /// See [`Error`]. [`Error::NoDevice`] when nothing is active.
+    pub async fn next(&self, device: Option<&str>) -> Result<(), Error> {
+        let mut request = self
+            .request(Method::POST, "/me/player/next")
+            .header(reqwest::header::CONTENT_LENGTH, 0);
+        if let Some(device) = device {
+            request = request.query(&[("device_id", device)]);
+        }
         answered(request.send().await?).await.map(drop)
     }
 
@@ -232,7 +255,7 @@ impl Spotify {
         Ok(Some(Playback {
             is_playing: playback.is_playing,
             progress_ms: playback.progress_ms.unwrap_or_default(),
-            track: playback.item.and_then(|item| item.id).map(TrackId),
+            track: playback.item.and_then(wire::Item::asked_for).map(TrackId),
             device: playback.device,
         }))
     }
@@ -537,7 +560,24 @@ mod wire {
     /// A track or a podcast episode. A local file has no id.
     #[derive(Deserialize)]
     pub(super) struct Item {
-        pub(super) id: Option<String>,
+        id: Option<String>,
+        linked_from: Option<Linked>,
+    }
+
+    /// The track that was asked for, when Spotify plays another recording
+    /// of it in its place.
+    #[derive(Deserialize)]
+    struct Linked {
+        id: Option<String>,
+    }
+
+    impl Item {
+        /// The id the track was started or queued under. The player
+        /// compares it with the party's, which holds the id that was asked
+        /// for.
+        pub(super) fn asked_for(self) -> Option<String> {
+            self.linked_from.and_then(|linked| linked.id).or(self.id)
+        }
     }
 
     #[derive(Deserialize)]

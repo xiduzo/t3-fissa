@@ -63,6 +63,14 @@ pub enum AppError {
     DuelClosed,
     #[error("that track is not in the duel")]
     NotInTheDuel,
+    /// A member without Spotify asked the party to search, and no member
+    /// who is signed in answered in time.
+    #[error("nobody at the party answered the search")]
+    SearchUnanswered,
+    /// A member without Spotify asked the party to search more often than
+    /// a member answers.
+    #[error("too many searches: wait a moment")]
+    SearchTooFast,
     #[error(transparent)]
     Node(#[from] node::Error),
     #[error(transparent)]
@@ -90,6 +98,8 @@ impl AppError {
             Self::NoTrack => "no-track",
             Self::DuelClosed => "duel-closed",
             Self::NotInTheDuel => "not-in-the-duel",
+            Self::SearchUnanswered => "search-unanswered",
+            Self::SearchTooFast => "search-too-fast",
             Self::Node(_) => "party-failed",
             Self::Spotify(spotify::Error::SignedOut) => "spotify-signed-out",
             Self::Spotify(_) => "spotify-failed",
@@ -169,6 +179,8 @@ struct Joined {
     invite: Invite,
     fissa: Arc<Fissa>,
     player: Option<JoinHandle<()>>,
+    /// Where members without Spotify ask the party to search for them.
+    searches: Arc<search::Searches>,
 }
 
 impl Drop for Joined {
@@ -188,7 +200,9 @@ pub struct App {
     key: SigningKey,
     node: Node,
     joined: Mutex<Option<Joined>>,
-    sign_in: Mutex<Option<SignIn>>,
+    /// Shared with the party's searches: a device that is signed in answers
+    /// the members who are not.
+    sign_in: Arc<Mutex<Option<SignIn>>>,
     /// Signing in to search does not make a phone the party's speaker. Its
     /// owner has to say so.
     may_play: AtomicBool,
@@ -260,7 +274,7 @@ impl App {
             key,
             node,
             joined: Mutex::new(None),
-            sign_in: Mutex::new(None),
+            sign_in: Arc::default(),
             may_play: AtomicBool::new(false),
             stopped: Arc::default(),
             local,
@@ -295,9 +309,17 @@ impl App {
         *self.key.as_bytes()
     }
 
+    /// The UDP port the device listens on over IPv4, for the app to
+    /// announce with the phone's own Bonjour or NSD.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        self.node.port()
+    }
+
     /// Tells the device where a member can be reached, for when it cannot
     /// find them itself: an address from an invite, or from the phone's own
-    /// Bonjour browser.
+    /// Bonjour browser. It replaces what was known of that member: name
+    /// every address they have in one call.
     ///
     /// # Errors
     ///
@@ -362,12 +384,20 @@ impl App {
             .runtime
             .block_on(self.node.join(invite.topic, invite.owner))?;
         let fissa = Arc::new(fissa);
+        let searches = self.runtime.block_on(search::Searches::open(
+            &self.node,
+            self.key.clone(),
+            invite.topic,
+            &fissa,
+            Arc::clone(&self.sign_in),
+        ))?;
         let mut joined = locked(&self.joined);
         self.retire(joined.take());
         *joined = Some(Joined {
             invite: invite.clone(),
             fissa: Arc::clone(&fissa),
             player: None,
+            searches: Arc::new(searches),
         });
         self.play(joined.as_mut());
         drop(joined);
@@ -453,6 +483,16 @@ impl App {
         self.changed();
     }
 
+    /// Signs in to a stand-in for Spotify at another address.
+    #[cfg(test)]
+    pub(crate) fn sign_in_at(&self, api: &str, access_token: &str) {
+        *locked(&self.sign_in) = Some(SignIn {
+            spotify: Spotify::at(api, access_token),
+            device: None,
+        });
+        self.changed();
+    }
+
     fn spotify(&self) -> Result<Spotify, AppError> {
         locked(&self.sign_in)
             .as_ref()
@@ -497,11 +537,26 @@ impl App {
 
     /// Searches Spotify for tracks.
     ///
+    /// A device that is signed in searches itself. One that is not asks the
+    /// party it is in, and a member who is signed in searches for it. That
+    /// takes a moment longer, and up to five seconds when nobody answers.
+    ///
     /// # Errors
     ///
-    /// [`AppError::NotSignedIn`], or what Spotify answered.
+    /// Signed in: what Spotify answered. Not signed in:
+    /// [`AppError::NotSignedIn`] when there is nobody to ask (no party, or
+    /// nobody else here), [`AppError::SearchUnanswered`] when nobody answered
+    /// in time, [`AppError::SearchTooFast`] when the member who answered had
+    /// enough of this device's searches for now.
     pub fn search(&self, query: &str) -> Result<Vec<Track>, AppError> {
-        Ok(self.runtime.block_on(self.spotify()?.search(query))?)
+        if let Ok(spotify) = self.spotify() {
+            return Ok(self.runtime.block_on(spotify.search(query))?);
+        }
+        let searches = locked(&self.joined)
+            .as_ref()
+            .map(|joined| Arc::clone(&joined.searches))
+            .ok_or(AppError::NotSignedIn)?;
+        self.runtime.block_on(searches.ask(query))
     }
 
     /// Tracks this member plays a lot, for when they have nothing in mind.
@@ -848,6 +903,7 @@ fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
 
 mod market;
 mod nearby;
+mod search;
 #[cfg(test)]
 mod tests;
 mod view;

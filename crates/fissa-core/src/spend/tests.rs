@@ -358,3 +358,45 @@ fn a_spend_waits_for_the_player_and_shows_what_it_asks_for() {
     assert_eq!(party.spent, []);
     assert_eq!(party.queue[0].boost, 0);
 }
+
+#[test]
+fn nothing_is_bought_for_a_track_that_is_lined_up() {
+    let (host, ann, bo) = (Member::new(), Member::new(), Member::new());
+    let ops = [
+        host.claim(1),
+        ann.add("a"),
+        ann.add("b"),
+        bo.add("c"),
+        host.started("song", 1),
+        host.lined_up("a", 1),
+    ];
+    let party = Party::fold(&host.key, &ops);
+
+    for buys in [boost("a"), cut("a"), shield("a"), duel("a")] {
+        assert_eq!(
+            party.may_buy(&ann.key, &buys, 0),
+            Err(Refusal::LinedUp),
+            "{buys:?}: it plays next as it is"
+        );
+    }
+    assert_eq!(party.may_buy(&ann.key, &boost("b"), 0), Ok(()));
+    assert_eq!(Refusal::LinedUp.code(), "lined-up");
+}
+
+#[test]
+fn a_track_that_cuts_the_line_goes_behind_the_one_that_is_lined_up() {
+    let (host, ann, bo) = (Member::new(), Member::new(), Member::new());
+    let mut ops = vec![
+        host.claim(1),
+        ann.add("a"),
+        ann.add("b"),
+        bo.add("c"),
+        host.started("song", 1),
+        host.lined_up("a", 1),
+    ];
+    ops.extend(bought(&host, &bo, cut("c")));
+
+    let party = Party::fold(&host.key, &ops);
+
+    assert_eq!(order(&party), ["a", "c", "b"]);
+}

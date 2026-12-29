@@ -1,5 +1,7 @@
 use serde_json::json;
-use wiremock::matchers::{bearer_token, body_json, body_string, header, method, path, query_param};
+use wiremock::matchers::{
+    bearer_token, body_json, body_string, header, method, path, query_param, query_param_is_missing,
+};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -50,17 +52,68 @@ async fn play_names_the_track_and_the_device() {
 }
 
 #[tokio::test]
-async fn queue_names_the_track() {
+async fn queue_names_the_track_and_the_device() {
     let (server, client) = spotify().await;
     Mock::given(method("POST"))
         .and(path("/me/player/queue"))
         .and(query_param("uri", format!("spotify:track:{SONG}")))
+        .and(query_param("device_id", "kitchen"))
+        .and(bearer_token("token"))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
         .await;
 
-    client.queue(&song()).await.expect("Spotify accepted");
+    client
+        .queue(&song(), Some("kitchen"))
+        .await
+        .expect("Spotify accepted");
+}
+
+#[tokio::test]
+async fn queue_without_a_device_names_none() {
+    let (server, client) = spotify().await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/queue"))
+        .and(query_param_is_missing("device_id"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client.queue(&song(), None).await.expect("Spotify accepted");
+}
+
+#[tokio::test]
+async fn next_skips_on_the_device() {
+    let (server, client) = spotify().await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/next"))
+        .and(query_param("device_id", "kitchen"))
+        .and(bearer_token("token"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    client
+        .next(Some("kitchen"))
+        .await
+        .expect("Spotify accepted");
+}
+
+#[tokio::test]
+async fn a_queue_with_nowhere_to_play_says_so() {
+    let (server, client) = spotify().await;
+    Mock::given(method("POST"))
+        .and(path("/me/player/queue"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+
+    let refused = client.queue(&song(), None).await;
+
+    assert!(matches!(refused, Err(Error::NoDevice)), "{refused:?}");
 }
 
 #[tokio::test]
@@ -120,6 +173,28 @@ async fn playback_is_none_when_nothing_plays() {
         .await;
 
     assert_eq!(client.playback().await.expect("Spotify answered"), None);
+}
+
+#[tokio::test]
+async fn playback_names_a_replaced_track_by_the_id_that_was_asked_for() {
+    let (server, client) = spotify().await;
+    let mut item = track_json();
+    item["id"] = json!("another-recording");
+    item["linked_from"] = json!({ "id": SONG, "type": "track" });
+    Mock::given(method("GET"))
+        .and(path("/me/player"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "is_playing": true,
+            "progress_ms": 1_000,
+            "item": item,
+            "device": { "id": "kitchen", "name": "Kitchen", "is_active": true, "type": "Speaker" }
+        })))
+        .mount(&server)
+        .await;
+
+    let playback = client.playback().await.expect("Spotify answered");
+
+    assert_eq!(playback.and_then(|playback| playback.track), Some(song()));
 }
 
 #[tokio::test]

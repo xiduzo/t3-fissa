@@ -70,6 +70,14 @@ The parties a device hears beacons of and is not in. A party leaves the list whe
 beacon says it is over, or when none came for a while.
 _Avoid_: Discovery, lobby (the lobby is the channel the beacons travel on).
 
+**Ask**:
+A member's device without a Spotify sign-in asking the party to search Spotify for it.
+A member who is signed in **answers** with the tracks: the host first, then the
+player, then the others in turn. Asks and answers are signed by their sender and
+written to no log (see
+[ADR-0008](docs/adr/0008-a-member-without-spotify-searches-through-another-member.md)).
+_Avoid_: Proxy search, relay, request (a request is what the app sends the node).
+
 **Node**:
 The part of the app that holds the logs, syncs them with other devices and talks to
 Spotify. One per device. The screens ask it for a **view** and tell it what the
@@ -113,8 +121,9 @@ _Avoid_: Rank, weight.
 **Queue**:
 The tracks waiting to play, in order. A track waits in its current round if it was
 added for that round or holds a vote from it. The track that is playing does not wait.
-The **front of the queue** comes before the score: tracks that cut the line, in the
-order they did, then the winners of duels, in the order the duels closed.
+The **front of the queue** comes before the score: the track that is lined up, then
+tracks that cut the line, in the order they did, then the winners of duels, in the
+order the duels closed.
 
 ### Playback
 
@@ -131,8 +140,18 @@ are the only record of what played.
 **Skip**:
 The host cutting a play short.
 
+**Line-up**:
+The player fixing the track that plays next, about 20 seconds before the current one
+ends, and handing it to its speaker's own queue. From then on votes, purchases and
+duels do not change what plays next, and the speaker moves on by itself if the
+player's phone misses the moment (see
+[ADR-0007](docs/adr/0007-the-next-track-is-lined-up-in-the-players-log.md)).
+_Avoid_: Pre-queue, preload, hand-over (that is a host naming the next host).
+
 **Speaker**:
 Where the player's music comes out: a Spotify device of the member who is the player.
+It has a queue of its own, which the party uses for one track at a time: the one that
+is lined up.
 
 ### Points
 
@@ -190,6 +209,12 @@ with no winner are passed over.
   what played.
 - **"Skip" in "Skip shield"** is the party voting a track out (a **drop**), not the
   host's **skip**. The screens say "can't be skipped"; the code says shield and drop.
+- **"Queue"** is the party's. Spotify's own queue is always "the speaker's queue".
+  A track in the speaker's queue cannot be taken out, so a lined-up track that is
+  taken out of the party is still heard for a moment.
+- **The party's clock and the speaker can drift apart.** A listener who pauses or
+  seeks in Spotify moves the speaker and not the party. The party looks at the speaker
+  only around a line-up.
 - **A removed member** loses everything they wrote, including tracks others voted on.
   The design says so ("their songs leave the queue"). Whether they can come back is
   undecided: today they cannot.
@@ -197,6 +222,9 @@ with no winner are passed over.
   over yet.
 - **Spots are counted on each member's own clock**, and the app refuses an add over
   the limit; the fold does not. A changed app could add more.
+- **A search is not private to the member who types it.** The ask of a member without
+  Spotify goes to every device at the party, and the tracks that come back are what
+  Spotify finds for the member who answered.
 - **Nearby means "on this network"**, not "close by". The list is ordered by how many
   members are here: a device cannot tell how far away a party is.
 - **Anyone on the network can join a party that is nearby.** The beacon carries the

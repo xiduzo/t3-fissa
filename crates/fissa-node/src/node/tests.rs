@@ -101,6 +101,13 @@ pub(crate) fn add(id: &str) -> Action {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_says_which_port_it_listens_on() {
+    let (node, address) = device().await;
+
+    assert_eq!(node.port(), Some(address.port()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn two_devices_share_one_party() {
     let (host, host_address) = device().await;
     let (guest, _) = device().await;

@@ -25,6 +25,22 @@ impl Speaker for Quiet {
     fn pause(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send {
         std::future::ready(Ok(()))
     }
+
+    /// Nothing is ever on, so no track is lined up: the loop starts each
+    /// one itself.
+    fn heard(
+        &self,
+    ) -> impl Future<Output = Result<Option<fissa_core::Heard>, spotify::Error>> + Send {
+        std::future::ready(Ok(None))
+    }
+
+    fn queue(&self, _: &TrackId) -> impl Future<Output = Result<(), spotify::Error>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    fn next(&self) -> impl Future<Output = Result<(), spotify::Error>> + Send {
+        std::future::ready(Ok(()))
+    }
 }
 
 /// Makes this app the party's player, with tracks of one length.

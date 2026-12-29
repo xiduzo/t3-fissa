@@ -87,3 +87,7 @@ The native build compiles `crates/fissa-mobile` itself. Nothing binary is checke
 - **Spotify's playback state lags.** What the Web API reports can trail the speaker
   by seconds. Test player changes against a real Spotify device, not only the
   stand-in.
+- **A track in Spotify's own queue cannot be taken out.** The player puts one track
+  there at a time and writes it down first
+  ([ADR-0007](../adr/0007-the-next-track-is-lined-up-in-the-players-log.md)). Do not
+  start a track that may be in that queue: it plays twice.

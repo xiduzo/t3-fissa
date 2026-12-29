@@ -68,6 +68,8 @@ pub struct Node {
     store: SqliteStore,
     address_book: AddressBook,
     sync: LogSync<SqliteStore, Topic, ()>,
+    /// The UDP port the device listens on over IPv4.
+    port: Option<u16>,
     // Held only to keep them running.
     _endpoint: Endpoint,
     _mdns: Option<MdnsDiscovery>,
@@ -103,6 +105,14 @@ impl Node {
             .spawn()
             .await
             .map_err(network)?;
+        let port = endpoint
+            .endpoint()
+            .await
+            .map_err(network)?
+            .bound_sockets()
+            .into_iter()
+            .find(SocketAddr::is_ipv4)
+            .map(|socket| socket.port());
         let mdns = if config.mdns {
             // Not the default mode: a passive node does not even listen.
             let mdns = MdnsDiscovery::builder(address_book.clone(), endpoint.clone())
@@ -132,6 +142,7 @@ impl Node {
             store,
             address_book,
             sync,
+            port,
             _endpoint: endpoint,
             _mdns: mdns,
             _discovery: discovery,
@@ -145,8 +156,19 @@ impl Node {
         self.key.verifying_key()
     }
 
+    /// The UDP port this device listens on over IPv4: where another device
+    /// on the network reaches it. The app announces it where the device's
+    /// own mDNS cannot.
+    #[must_use]
+    pub const fn port(&self) -> Option<u16> {
+        self.port
+    }
+
     /// Tells the device where another one is, as read from an invite. With
     /// mDNS on, devices on the same network find each other without this.
+    ///
+    /// What was known about that device before is replaced: name every
+    /// address it has in one call.
     ///
     /// # Errors
     ///

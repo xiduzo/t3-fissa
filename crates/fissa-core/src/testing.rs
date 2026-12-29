@@ -74,6 +74,16 @@ impl Member {
             track: track(id),
             term,
             duration_ms: 180_000,
+            progress_ms: 0,
+        })
+    }
+
+    /// Lines a three-minute track up to follow the one that plays.
+    pub(crate) fn lined_up(&self, id: &str, term: u64) -> Op {
+        self.op(Action::TrackLinedUp {
+            track: track(id),
+            term,
+            duration_ms: 180_000,
         })
     }
 

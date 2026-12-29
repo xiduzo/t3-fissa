@@ -21,8 +21,11 @@ pub use duel::{Call, Due, Duel, DuelResult, DUEL_LEAD, DUEL_MARGIN, DUEL_WINDOW}
 pub use hosting::Host;
 pub use op::{Action, Ending, HostAction, Op, Purchase, Rules, TrackId, TrackInfo, Vote};
 pub use party::{
-    Closing, Dropped, Member, Party, Pinned, Play, Player, Queued, Spots, HOUR, NAME_LENGTH,
-    SKIP_PENALTY, STARTING_BALANCE,
+    Closing, Dropped, LinedUp, Member, Party, Pinned, Play, Player, Queued, Spots, HOUR,
+    NAME_LENGTH, SKIP_PENALTY, STARTING_BALANCE,
 };
-pub use player::{step, Step, TAKEOVER_AFTER};
+pub use player::{
+    follow, may_line_up, step, Follow, Followed, Heard, Step, Tried, LINE_UP_LEAD, LINE_UP_MARGIN,
+    LOOK_EVERY, LOOK_EVERY_LATER, SPEAKER_LAG, TAKEOVER_AFTER,
+};
 pub use spend::{Refusal, Spent, Unsettled, BOOST, SHIELD_FOR, SHIELD_FOR_TOP};

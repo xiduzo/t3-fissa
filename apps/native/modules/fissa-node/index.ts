@@ -10,6 +10,14 @@ interface Native {
   abiVersion(): number;
   call(op: string, request: string | null): Promise<string>;
   callSync(op: string, request: string | null): string;
+  /**
+   * Announces this device to the network with the platform's own discovery
+   * (Bonjour, NSD) and tells the node of every other device it finds.
+   * Absent in a build whose native module is older.
+   */
+  findRoom?(id: string, port: number): void;
+  /** Stops what `findRoom` started. */
+  leaveRoom?(): void;
 }
 
 export type Vote = "up" | "down" | "cleared";
@@ -64,6 +72,14 @@ export interface Waiting {
   tags: Tag[];
   /** Until when the party cannot vote it out, in ms since 1970. */
   shieldedUntilMs: number | null;
+  /**
+   * The player handed it to its speaker: it plays next, whatever the votes do
+   * from here. Only the first track of the queue can be, and only in about the
+   * last 20 seconds of the track that plays. Nothing can be bought for it.
+   * The node always sends it. It is optional here so that a hand-made row
+   * need not name it.
+   */
+  linedUp?: boolean;
 }
 
 /**
@@ -323,9 +339,12 @@ export interface Playlist {
  * "bad-invite", "nothing-playing", "not-the-host", "not-queued",
  * "already-queued", "closing", "explicit", "out-of-spots", "not-a-member".
  *
+ * From `search` without a sign-in: "search-unanswered", "search-too-fast".
+ *
  * From `spend`: "no-track", "not-queued", "not-your-track",
  * "not-enough-points", "cut-used", "not-top-three", "no-spot-limit",
- * "duels-off", "nothing-after", "duel-already-called", "duel-too-late".
+ * "duels-off", "nothing-after", "duel-already-called", "duel-too-late",
+ * "lined-up" (the track is fixed as the next one and plays as it is).
  * From `duelVote`: "duel-closed", "not-in-the-duel".
  */
 /** A call the node refused. `code` is stable; `message` is for people. */
@@ -370,6 +389,15 @@ async function call<T>(op: string, request?: object): Promise<T> {
   return unwrap<T>(await door().call(op, sent));
 }
 
+/** What `start` answers. */
+export interface Started {
+  /** This device's key: the member it is in every party. */
+  me: string;
+  secret: string;
+  /** The UDP port the node listens on over IPv4. Null if it has none. */
+  port: number | null;
+}
+
 /**
  * Starts the node, or says who this device is when it already runs. Keep the
  * returned secret in secure storage and pass it back on the next launch, so
@@ -377,12 +405,20 @@ async function call<T>(op: string, request?: object): Promise<T> {
  *
  * `dataDir` is a folder of the app's own, as a plain path. The node keeps the
  * party there, so the device is still in it after a restart.
+ *
+ * Once the node runs, the native module is told to look for other devices
+ * with the platform's own discovery, under this device's key and port.
  */
-export function start(
+export async function start(
   secret: string | null,
   dataDir: string,
-): Promise<{ me: string; secret: string }> {
-  return call("start", secret === null ? { dataDir } : { secret, dataDir });
+): Promise<Started> {
+  const started = await call<Started>("start", secret === null ? { dataDir } : { secret, dataDir });
+  const native = door();
+  if (started.port !== null && typeof native.findRoom === "function") {
+    native.findRoom(started.me, started.port);
+  }
+  return started;
 }
 
 /** Moves whenever `view()` may show something new. Cheap: poll it. */
@@ -448,6 +484,21 @@ export function playOn(device?: string): Promise<null> {
   return call("playOn", device === undefined ? {} : { device });
 }
 
+/**
+ * Searches Spotify for tracks.
+ *
+ * A device that is signed in searches itself. One that is not asks the party
+ * it is in, and a member who is signed in searches for it: the same tracks, a
+ * moment later. Nothing of it is kept.
+ *
+ * Fails with a `FissaError`. Without a sign-in its `code` is one of:
+ * - `not-signed-in`: there is nobody to ask. The device is in no party, or
+ *   nobody else is here.
+ * - `search-unanswered`: nobody answered within five seconds. No member who
+ *   is here is signed in, or the network lost them. Asking again can work.
+ * - `search-too-fast`: the member who answered had enough of this device's
+ *   searches for now (20 in 30 seconds). Ask again a little later.
+ */
 export function search(query: string): Promise<Track[]> {
   return call("search", { query });
 }
@@ -480,8 +531,9 @@ export function vote(track: string, vote: Vote): Promise<null> {
 }
 
 /**
- * Tells the node where a member is (`ip:port`), for networks where devices
- * cannot find each other by themselves.
+ * Tells the node where a member is (`ip:port`, or `[ip]:port` for IPv6), for
+ * networks where devices cannot find each other by themselves. It replaces
+ * what the node knew of that member: pass every address they have.
  */
 export function know(peer: string, addresses: string[]): Promise<null> {
   return call("know", { peer, addresses });

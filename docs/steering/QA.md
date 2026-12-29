@@ -11,7 +11,7 @@ The rules of the party live in Rust and are tested there. The screens are checke
 | Level | What | Tool | Purpose |
 | ----- | ---- | ---- | ------- |
 | Unit | `crates/fissa-core` | `cargo test` | Every rule of the party, with no I/O. Includes tests that fold every arrival order of a set of operations and expect one result. |
-| Integration | `crates/fissa-node` | `cargo test`, `wiremock` | Two or more real nodes on this machine syncing a party; the Spotify client against a stand-in server; the player loop against a stand-in speaker. |
+| Integration | `crates/fissa-node` | `cargo test`, `wiremock` | Two or more real nodes on this machine syncing a party; the Spotify client against a stand-in server; the player loop against a stand-in speaker that keeps time. |
 | Contract | `crates/fissa-mobile` | `cargo test` | The JSON operations the app calls, through the same door the app uses. |
 | Types | `apps/native` | `tsc`, `expo-doctor` | The screens agree with the contract in `modules/fissa-node/index.ts`. |
 | Devices | iOS simulator, Android emulator, phones | By hand | See below. Not automated. |
@@ -52,6 +52,7 @@ cd crates/fissa-node && cargo run --example party -- host "Kitchen"   # a second
 
 - An iOS simulator and the Mac find each other over the local network; the Android emulator cannot (its network is private), so it only shows what needs no second device.
 - What only real phones can show: Spotify sign-in and playback on a Premium account, discovery between phones on real Wi-Fi, Bluetooth, the app in the background.
+- After a change to the player loop, check the line-up on a real Spotify device (ADR-0007): the next track starts by itself and is not restarted; it plays once after a skip in the last 20 seconds; a pause in Spotify in those seconds holds the party; with the phone locked the next track still starts.
 
 ## Known gaps
 

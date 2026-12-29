@@ -4,6 +4,12 @@
 //! node does it, the party changes, and the node asks again. Keeping the
 //! decision here, with no Spotify and no network, is what lets every case be
 //! tested.
+//!
+//! Near the end of a track the player **lines the next one up**: it writes
+//! down which track follows and hands it to its speaker's own queue, so the
+//! speaker moves on by itself if this device misses the moment. From then on
+//! the next track is fixed, and at the end the player follows its speaker
+//! (see [`follow`]) where it used to start the track.
 
 use std::cmp::Ordering;
 
@@ -11,7 +17,14 @@ use p2panda_core::{Hash, VerifyingKey};
 
 use crate::duel::{DUEL_LEAD, DUEL_MARGIN, DUEL_WINDOW};
 use crate::op::{Ending, TrackId};
-use crate::party::Party;
+use crate::party::{Party, Play};
+
+mod follow;
+
+pub use follow::{
+    follow, may_line_up, Follow, Followed, Heard, Tried, LINE_UP_LEAD, LINE_UP_MARGIN, LOOK_EVERY,
+    LOOK_EVERY_LATER, SPEAKER_LAG,
+};
 
 /// How long past the end of the last track a player may stay quiet before
 /// another member takes over, in microseconds.
@@ -26,6 +39,17 @@ pub enum Step {
     Claim { term: u64 },
     /// Start this track on Spotify, then record it as started.
     Start { track: TrackId, term: u64 },
+    /// Record this track as the one that plays next and hand it to the
+    /// speaker's own queue, if the speaker plays `playing` (see
+    /// [`may_line_up`]). If it does not, ask again in a moment.
+    LineUp {
+        track: TrackId,
+        term: u64,
+        playing: TrackId,
+    },
+    /// A track is in the speaker's queue and its time has come: look at the
+    /// speaker and let [`follow`] decide.
+    Follow(Follow),
     /// Record this waiting track as dropped: the party voted it down.
     Drop { track: TrackId, term: u64 },
     /// Open a duel between these two waiting tracks, `a` the one ahead.
@@ -66,7 +90,7 @@ pub enum Step {
 #[must_use]
 pub fn step(party: &Party, me: &VerifyingKey, can_play: bool, now: u64) -> Step {
     let next = party.queue.first();
-    let ends = party.now_playing().map(crate::party::Play::ends_at);
+    let ends = party.now_playing().map(Play::ends_at);
     let may_start = party.may_start(now);
 
     match &party.player {
@@ -75,7 +99,16 @@ pub fn step(party: &Party, me: &VerifyingKey, can_play: bool, now: u64) -> Step 
         _ if !can_play || next.is_none() || !may_start => Step::Wait { until: None },
         None => Step::Claim { term: 1 },
         Some(player) => {
-            let quiet_since = ends.unwrap_or_default().max(player.claimed_at);
+            // A track the player lined up plays without the player. Taking
+            // over before it is through would put two speakers on.
+            let handed = party
+                .lined_up
+                .as_ref()
+                .map_or(0, |next| u64::from(next.duration_ms) * 1_000);
+            let quiet_since = ends
+                .unwrap_or_default()
+                .saturating_add(handed)
+                .max(player.claimed_at);
             let take_over_at = quiet_since.saturating_add(TAKEOVER_AFTER);
             if now >= take_over_at {
                 Step::Claim {
@@ -96,37 +129,21 @@ fn as_player(party: &Party, term: u64, now: u64) -> Step {
     if let Some(step) = bookkeeping(party, term, now) {
         return step;
     }
-    let open = party.open_duel();
     let next = party.queue.first();
-    let ends = party.now_playing().map(crate::party::Play::ends_at);
-    let stopped = stopped(party);
+    let last = party.now_playing();
+    let ends = last.map(Play::ends_at);
 
-    if let Some(until) = ends.filter(|until| now < *until && !stopped) {
-        let left = until - now;
-        let mut wake = until;
-        if let Some((a, b, call)) = party.next_duel() {
-            if left > DUEL_LEAD {
-                wake = until - DUEL_LEAD;
-            } else if left >= DUEL_WINDOW + DUEL_MARGIN {
-                return Step::OpenDuel {
-                    term,
-                    a,
-                    b,
-                    closes_at: now.saturating_add(DUEL_WINDOW),
-                    call,
-                };
-            }
-        }
-        if let Some(duel) = open {
-            wake = wake.min(duel.closes_at);
-        }
-        return Step::Wait { until: Some(wake) };
+    if let Some(play) = last.filter(|play| now < play.ends_at() && !stopped(party)) {
+        return while_it_plays(party, play, term, now);
     }
     // The duel says what plays next, so the next track waits for it.
-    if let Some(duel) = open {
+    if let Some(duel) = party.open_duel() {
         return Step::Wait {
             until: Some(duel.closes_at),
         };
+    }
+    if let Some(follow) = last.and_then(|play| handed(party, play, now)) {
+        return Step::Follow(follow);
     }
     match (ends, next) {
         (_, Some(queued)) if party.may_start(now) => Step::Start {
@@ -138,6 +155,78 @@ fn as_player(party: &Party, term: u64, now: u64) -> Step {
     }
 }
 
+/// What the player does while a track plays: open a duel that is due, then
+/// line the next track up, each when the track is near its end.
+fn while_it_plays(party: &Party, play: &Play, term: u64, now: u64) -> Step {
+    let until = play.ends_at();
+    let left = until - now;
+    let mut wake = until;
+    // Once the next track is lined up a duel cannot change it any more.
+    let fixed = party.lined_up.is_some();
+    if let Some((a, b, call)) = party.next_duel().filter(|_| !fixed) {
+        if left > DUEL_LEAD {
+            wake = until - DUEL_LEAD;
+        } else if left >= DUEL_WINDOW + DUEL_MARGIN {
+            return Step::OpenDuel {
+                term,
+                a,
+                b,
+                closes_at: now.saturating_add(DUEL_WINDOW),
+                call,
+            };
+        }
+    }
+    if let Some(duel) = party.open_duel() {
+        return Step::Wait {
+            until: Some(wake.min(duel.closes_at)),
+        };
+    }
+    // Whether a track may start is asked for the moment it would.
+    let next = party.queue.first().filter(|_| party.may_start(until));
+    if let (false, Some(next)) = (fixed, next) {
+        if left > LINE_UP_LEAD {
+            wake = wake.min(until - LINE_UP_LEAD);
+        } else if left >= LINE_UP_MARGIN {
+            return Step::LineUp {
+                track: next.track.clone(),
+                term,
+                playing: play.track.clone(),
+            };
+        }
+    }
+    Step::Wait { until: Some(wake) }
+}
+
+/// What the player follows its speaker with, when it lined a track up after
+/// this play and the play is over or was skipped.
+///
+/// A party the host ended at once has nothing to follow: the music stops.
+fn handed(party: &Party, play: &Play, now: u64) -> Option<Follow> {
+    let lined = party.lined_up.as_ref()?;
+    if matches!(party.ending, Some(closing) if closing.how == Ending::Now) {
+        return None;
+    }
+    // A track that was lined up plays, whatever the ending says since. One
+    // that was taken out makes room for the head of the queue.
+    let wanted = if lined.stands {
+        Some(lined.track.clone())
+    } else {
+        let next = party.queue.first().filter(|_| party.may_start(now));
+        next.map(|queued| queued.track.clone())
+    };
+    Some(Follow {
+        term: lined.term,
+        line_up: lined.id,
+        previous: play.track.clone(),
+        previous_ms: play.duration_ms,
+        handed: lined.track.clone(),
+        duration_ms: lined.duration_ms,
+        wanted,
+        since: play.ends_at().min(now),
+        skipped: play.skipped,
+    })
+}
+
 /// Whether the host cut the music short: a skip of what plays, or an end
 /// to the party at once.
 fn stopped(party: &Party) -> bool {
@@ -146,6 +235,7 @@ fn stopped(party: &Party) -> bool {
 }
 
 /// A duel to close, a spend to answer or a track to drop, if there is one.
+/// A track that is lined up, shielded or in an open duel is not dropped.
 ///
 /// A duel closes when its time is up. It closes at once when the host cut
 /// the music short, because a skip does not wait for a vote, and when an
@@ -181,7 +271,8 @@ fn bookkeeping(party: &Party, term: u64, now: u64) -> Option<Step> {
     let skip_at = i64::from(party.rules.skip_at);
     let open = party.open_duel();
     let protected = |queued: &crate::party::Queued| {
-        queued.shielded_until.is_some_and(|until| now < until)
+        queued.lined_up
+            || queued.shielded_until.is_some_and(|until| now < until)
             || open.is_some_and(|duel| duel.a == queued.track || duel.b == queued.track)
     };
     party
@@ -210,6 +301,7 @@ mod tests {
                 track: track(id),
                 term: 1,
                 duration_ms: 180_000,
+                progress_ms: 0,
             },
         )
     }
@@ -259,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn the_player_waits_for_the_track_to_end_then_starts_the_next() {
+    fn the_player_starts_the_next_track_itself_when_it_was_not_lined_up() {
         let me = Member::new();
         let ops = [
             me.add("song"),
@@ -271,8 +363,9 @@ mod tests {
         let end = 190 * SECOND;
 
         assert_eq!(
-            step(&party, &me.key, true, 60 * SECOND),
-            Step::Wait { until: Some(end) }
+            step(&party, &me.key, true, end - 2 * SECOND),
+            Step::Wait { until: Some(end) },
+            "too little left for a hand-over to arrive in time"
         );
         assert_eq!(
             step(&party, &me.key, true, end),
@@ -536,8 +629,12 @@ mod tests {
         );
         assert_eq!(
             step(&party, &me.key, true, ends - 5 * SECOND),
-            Step::Wait { until: Some(ends) },
-            "too late to decide it before the next track"
+            Step::LineUp {
+                track: track("a"),
+                term: 1,
+                playing: track("song"),
+            },
+            "too late to decide it before the next track: the duel waits"
         );
     }
 
@@ -547,10 +644,11 @@ mod tests {
         let ops = with_a_duel_due(&me, &guest, &["a"]);
 
         assert_eq!(
-            step(&party(&me, &ops), &me.key, true, 170 * SECOND),
+            step(&party(&me, &ops), &me.key, true, 150 * SECOND),
             Step::Wait {
-                until: Some(181 * SECOND)
-            }
+                until: Some(181 * SECOND - LINE_UP_LEAD)
+            },
+            "nothing to wake up for but the line-up"
         );
     }
 
@@ -724,6 +822,291 @@ mod tests {
                 b_votes: 1,
             },
             "the other player's clock says nothing here"
+        );
+    }
+
+    /// A party where `me` plays "song" from second 1 to second 181, with
+    /// these tracks waiting, in this order.
+    fn playing_song(me: &Member, guest: &Member, waiting: &[&str]) -> Vec<Op> {
+        let mut ops = vec![claimed_at(me, 0)];
+        ops.extend(waiting.iter().map(|id| guest.add(id)));
+        ops.push(started_at(me, "song", SECOND));
+        ops
+    }
+
+    const ENDS: u64 = 181 * SECOND;
+
+    fn line_up(id: &str) -> Step {
+        Step::LineUp {
+            track: track(id),
+            term: 1,
+            playing: track("song"),
+        }
+    }
+
+    /// What the player follows its speaker with once "song" is over.
+    fn following(party: &Party, me: &Member, now: u64) -> Follow {
+        match step(party, &me.key, true, now) {
+            Step::Follow(follow) => follow,
+            other => panic!("the player follows its speaker: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_player_lines_the_next_track_up_twenty_seconds_before_the_end() {
+        let (me, guest) = (Member::new(), Member::new());
+        let ops = playing_song(&me, &guest, &["next", "later"]);
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            step(&party, &me.key, true, 60 * SECOND),
+            Step::Wait {
+                until: Some(ENDS - LINE_UP_LEAD)
+            }
+        );
+        assert_eq!(
+            step(&party, &me.key, true, ENDS - LINE_UP_LEAD),
+            line_up("next")
+        );
+        assert_eq!(
+            step(&party, &me.key, true, ENDS - LINE_UP_MARGIN),
+            line_up("next"),
+            "still, if the speaker was not ready before"
+        );
+        assert_eq!(
+            step(&party, &guest.key, true, ENDS - LINE_UP_LEAD),
+            Step::Wait {
+                until: Some(ENDS + TAKEOVER_AFTER)
+            },
+            "only the player lines a track up"
+        );
+    }
+
+    #[test]
+    fn a_track_shorter_than_the_lead_is_lined_up_from_its_start() {
+        let (me, guest) = (Member::new(), Member::new());
+        let short = me.op_at(
+            SECOND,
+            Action::TrackStarted {
+                track: track("song"),
+                term: 1,
+                duration_ms: 15_000,
+                progress_ms: 0,
+            },
+        );
+        let ops = [claimed_at(&me, 0), guest.add("next"), short];
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, SECOND),
+            line_up("next")
+        );
+    }
+
+    #[test]
+    fn a_track_added_in_the_last_seconds_is_lined_up_at_once() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = playing_song(&me, &guest, &[]);
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 10 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "an empty queue has nothing to line up"
+        );
+
+        ops.push(guest.add("late"));
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 10 * SECOND),
+            line_up("late")
+        );
+    }
+
+    #[test]
+    fn a_lined_up_track_is_followed_and_not_started() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = playing_song(&me, &guest, &["next", "later"]);
+        ops.push(me.lined_up("next", 1));
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            step(&party, &me.key, true, ENDS - 10 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "one line-up for each track that plays"
+        );
+        let follow = following(&party, &me, ENDS);
+        assert_eq!(follow.handed, track("next"));
+        assert_eq!(follow.wanted, Some(track("next")));
+        assert_eq!(
+            (follow.previous, follow.previous_ms),
+            (track("song"), 180_000)
+        );
+        assert_eq!((follow.since, follow.skipped), (ENDS, false));
+        assert_eq!(follow.duration_ms, 180_000, "as the line-up says");
+    }
+
+    #[test]
+    fn a_duel_is_decided_before_the_next_track_is_lined_up() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = with_a_duel_due(&me, &guest, &["a", "b"]);
+        let duel = me.duel("a", "b", 1, ENDS - 10 * SECOND);
+        ops.extend([duel.clone(), guest.pick(&duel, "b")]);
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 15 * SECOND),
+            Step::Wait {
+                until: Some(ENDS - 10 * SECOND)
+            },
+            "the duel says what plays next"
+        );
+
+        ops.push(me.close(&duel, 1, Some("b"), (0, 1)));
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 10 * SECOND),
+            line_up("b"),
+            "the winner"
+        );
+    }
+
+    #[test]
+    fn no_duel_opens_once_the_next_track_is_lined_up() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = with_a_duel_due(&me, &guest, &["a", "b", "c"]);
+        ops.push(me.lined_up("a", 1));
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 15 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "a duel was due, and could no longer change what plays next"
+        );
+    }
+
+    #[test]
+    fn a_lined_up_track_is_not_dropped() {
+        let (me, ann, bo, cy) = (Member::new(), Member::new(), Member::new(), Member::new());
+        let down = |member: &Member| member.vote("next", 0, crate::op::Vote::Down);
+        let mut ops = playing_song(&me, &ann, &["next"]);
+        ops.extend([me.lined_up("next", 1), down(&me), down(&bo), down(&cy)]);
+
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 5 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "the speaker plays it anyway"
+        );
+    }
+
+    #[test]
+    fn a_skip_moves_the_speaker_on_to_the_lined_up_track() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = playing_song(&me, &guest, &["next"]);
+        let playing = ops.last().expect("a track plays").clone();
+        ops.extend([me.lined_up("next", 1), me.skip(&playing)]);
+        let now = ENDS - 8 * SECOND;
+
+        let follow = following(&party(&me, &ops), &me, now);
+
+        assert!(follow.skipped);
+        assert_eq!(follow.since, now, "not when the track would have ended");
+        assert_eq!(follow.wanted, Some(track("next")));
+    }
+
+    #[test]
+    fn a_lined_up_track_plays_even_when_the_wind_down_ran_out() {
+        use crate::op::HostAction;
+        let (me, guest) = (Member::new(), Member::new());
+        let wind_down = |until| {
+            me.host(
+                0,
+                HostAction::End {
+                    how: Some(Ending::WindDown { until }),
+                },
+            )
+        };
+        let mut ops = playing_song(&me, &guest, &["next"]);
+        ops.push(wind_down(ENDS - SECOND));
+        assert_eq!(
+            step(&party(&me, &ops), &me.key, true, ENDS - 10 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "it would start after the wind-down: not lined up"
+        );
+
+        ops.push(me.lined_up("next", 1));
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            following(&party, &me, ENDS).wanted,
+            Some(track("next")),
+            "lined up before the host said so"
+        );
+        assert!(!party.over(ENDS), "the party is not over before it");
+    }
+
+    #[test]
+    fn ending_the_party_now_stops_the_music_with_a_track_lined_up() {
+        use crate::op::HostAction;
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = playing_song(&me, &guest, &["next"]);
+        let end = HostAction::End {
+            how: Some(Ending::Now),
+        };
+        ops.extend([me.lined_up("next", 1), me.host(0, end)]);
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            step(&party, &me.key, true, ENDS - 5 * SECOND),
+            Step::Stop { until: ENDS }
+        );
+        assert_eq!(
+            step(&party, &me.key, true, ENDS),
+            Step::Wait { until: None }
+        );
+    }
+
+    #[test]
+    fn a_lined_up_track_that_was_taken_out_makes_room_for_the_next() {
+        let (me, guest) = (Member::new(), Member::new());
+        let mut ops = playing_song(&me, &guest, &[]);
+        let added = guest.add("next");
+        ops.extend([added.clone(), guest.add("third"), me.lined_up("next", 1)]);
+        ops.push(guest.take_back(&added));
+        let party = party(&me, &ops);
+
+        assert_eq!(
+            step(&party, &me.key, true, ENDS - 5 * SECOND),
+            Step::Wait { until: Some(ENDS) },
+            "nothing else is handed to the speaker: its queue is not empty"
+        );
+        let follow = following(&party, &me, ENDS);
+        assert_eq!(follow.handed, track("next"));
+        assert_eq!(follow.wanted, Some(track("third")));
+    }
+
+    #[test]
+    fn a_new_player_starts_the_track_the_last_one_lined_up() {
+        let (gone, me, guest) = (Member::new(), Member::new(), Member::new());
+        let mut ops = playing_song(&gone, &guest, &["next"]);
+        ops.push(gone.lined_up("next", 1));
+        let before = party(&gone, &ops);
+        let through = ENDS + 180 * SECOND;
+
+        assert_eq!(
+            step(&before, &me.key, true, ENDS + TAKEOVER_AFTER),
+            Step::Wait {
+                until: Some(through + TAKEOVER_AFTER)
+            },
+            "the lined-up track plays without the player"
+        );
+        assert_eq!(
+            step(&before, &me.key, true, through + TAKEOVER_AFTER),
+            Step::Claim { term: 2 }
+        );
+
+        ops.push(me.claim(2));
+        assert_eq!(
+            step(&party(&gone, &ops), &me.key, true, through + TAKEOVER_AFTER),
+            Step::Start {
+                track: track("next"),
+                term: 2
+            },
+            "nothing is in the queue of this player's speaker"
         );
     }
 }

@@ -10,7 +10,7 @@
 //!   track has to start. One duel is open at a time, and none while the host
 //!   is ending the party.
 //! - **Who.** A duel by the rules is between the first two tracks in the
-//!   queue that did not cut the line. A duel a member bought is between their
+//!   queue that did not cut the line and that the player did not line up. A duel a member bought is between their
 //!   track and the one after it. `a` is the one that was ahead.
 //! - **Votes.** One pick per member; the latest in their own log counts. A
 //!   pick for a track that is not in the duel counts for nothing.
@@ -262,7 +262,7 @@ impl Party {
             let at = self
                 .queue
                 .iter()
-                .position(|queued| queued.track == call.track)?;
+                .position(|queued| queued.track == call.track && !queued.lined_up)?;
             let after = self.queue.get(at + 1)?;
             Some((call.track.clone(), after.track.clone(), Some(call.spend)))
         });
@@ -277,12 +277,12 @@ impl Party {
     }
 
     /// The two tracks a duel by the rules would be between now: the first
-    /// two in the queue that did not cut the line.
+    /// two in the queue that did not cut the line and are not lined up.
     fn contenders(&self) -> Option<(&TrackId, &TrackId)> {
         let mut open = self
             .queue
             .iter()
-            .filter(|queued| queued.pinned != Some(Pinned::CutTheLine));
+            .filter(|queued| queued.pinned != Some(Pinned::CutTheLine) && !queued.lined_up);
         Some((&open.next()?.track, &open.next()?.track))
     }
 

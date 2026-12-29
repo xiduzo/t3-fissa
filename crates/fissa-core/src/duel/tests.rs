@@ -405,3 +405,32 @@ fn a_streak_counts_winners_picked_in_a_row() {
     assert_eq!(party.streak(&ann.key), 0);
     assert_eq!(party.streak(&host.key), 0, "never picked");
 }
+
+#[test]
+fn a_lined_up_track_is_not_put_up_for_a_duel() {
+    let (host, ann) = (Member::new(), Member::new());
+    let mut ops = vec![
+        host.claim(1),
+        host.host(0, every(Some(1))),
+        ann.add("a"),
+        ann.add("b"),
+        ann.add("c"),
+        host.started("one", 1),
+        host.lined_up("a", 1),
+    ];
+    let party = Party::fold(&host.key, &ops);
+
+    assert_eq!(
+        party.next_duel(),
+        Some((track("b"), track("c"), None)),
+        "a plays next whoever wins"
+    );
+
+    ops.extend(called(&host, &ann, "a"));
+    let party = Party::fold(&host.key, &ops);
+    assert_eq!(
+        party.next_duel(),
+        Some((track("b"), track("c"), None)),
+        "a duel bought for it does not open either"
+    );
+}

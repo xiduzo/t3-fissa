@@ -57,9 +57,8 @@ fn the_shop_through_the_door(track: &str) {
     assert_eq!(view["duels"]["streak"], 0);
 }
 
-/// The node is one per process, so everything that needs it is one test.
-#[test]
-fn a_party_through_the_door() {
+/// Starts the node through the door and says who this device is.
+fn the_node_starts() -> String {
     assert_eq!(answer("view", None)["code"], "not-started");
     assert_eq!(
         answer("start", Some(json!({ "secret": "nope" })))["code"],
@@ -70,11 +69,30 @@ fn a_party_through_the_door() {
     let me = started["value"]["me"].as_str().expect("a key").to_owned();
     let secret = started["value"]["secret"].as_str().expect("a secret");
     assert_eq!((me.len(), secret.len()), (64, 64));
+    let port = started["value"]["port"].as_u64().expect("a port");
+    assert!((1..=65_535).contains(&port), "a UDP port: {port}");
+    let again = answer("start", None);
     assert_eq!(
-        answer("start", None)["value"]["me"],
-        me,
-        "a second start says who is already running"
+        (&again["value"]["me"], &again["value"]["port"]),
+        (&json!(me), &json!(port)),
+        "a second start says who is already running, and where"
     );
+
+    // As the native module tells the node of a device it found.
+    let peer = p2panda_core::SigningKey::generate()
+        .verifying_key()
+        .to_hex();
+    let reached = json!({ "peer": peer, "addresses": ["192.168.1.20:4433", "[fe80::1]:4433"] });
+    assert_eq!(answer("know", Some(reached)), json!({ "value": null }));
+    let nowhere = json!({ "peer": peer, "addresses": ["nowhere"] });
+    assert_eq!(answer("know", Some(nowhere))["code"], "bad-request");
+    me
+}
+
+/// The node is one per process, so everything that needs it is one test.
+#[test]
+fn a_party_through_the_door() {
+    let me = the_node_starts();
 
     answer("setProfile", Some(json!({ "name": "Mila" })));
     let invite = answer("host", Some(json!({ "name": "Mila's kitchen" })))["value"]
@@ -104,6 +122,7 @@ fn a_party_through_the_door() {
     assert_eq!(view["queue"][0]["track"]["name"], "Never Gonna Give You Up");
     assert_eq!(view["queue"][0]["myVote"], "up");
     assert_eq!(view["queue"][0]["score"], 1);
+    assert_eq!(view["queue"][0]["linedUp"], false);
     assert_eq!(answer("version", None)["value"], view["version"]);
     assert_eq!(view["name"], "Mila's kitchen");
     assert_eq!(view["host"]["name"], "Mila");
@@ -146,6 +165,7 @@ fn a_party_through_the_door() {
     assert_eq!(taken, json!({ "value": null }));
     assert_eq!(answer("view", None)["value"]["queue"], json!([]));
 
+    // Not signed in, and alone in the party: there is nobody to ask.
     assert_eq!(
         answer("search", Some(json!({ "query": "rick" })))["code"],
         "not-signed-in"

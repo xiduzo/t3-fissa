@@ -715,6 +715,7 @@ fn the_last_track_is_the_next_one_to_start() {
                 track: track(id),
                 term: 1,
                 duration_ms: 180_000,
+                progress_ms: 0,
             },
         )
     };
@@ -788,6 +789,230 @@ fn every_arrival_order_gives_the_same_party_with_spends_and_duels() {
     // ordering of the last eight around the claim covers the rules here.
     for mut shuffled in permutations(&ops[1..]) {
         shuffled.push(ops[0].clone());
+        assert_eq!(Party::fold(&mila.key, &shuffled), expected);
+    }
+}
+
+/// Mila plays "song" with "a" and "b" waiting, "a" ahead.
+fn a_and_b_wait(mila: &Member, noor: &Member) -> Vec<Op> {
+    vec![
+        mila.claim(1),
+        noor.add("a"),
+        noor.add("b"),
+        mila.started("song", 1),
+    ]
+}
+
+#[test]
+fn a_lined_up_track_plays_next_whatever_the_votes_say_later() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    let lined = mila.lined_up("a", 1);
+    ops.extend([lined.clone(), ayo.up("b"), mila.up("b")]);
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(order(&party), ["a", "b"], "b has the higher score");
+    assert_eq!((party.queue[0].score, party.queue[1].score), (0, 2));
+    assert!(party.queue[0].lined_up && !party.queue[1].lined_up);
+    let next = party.lined_up.expect("a track is lined up");
+    assert_eq!((next.id, next.track), (lined.id, track("a")));
+    assert_eq!((next.term, next.duration_ms), (1, 180_000));
+    assert!(next.stands);
+}
+
+#[test]
+fn only_the_first_line_up_after_a_play_counts() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.extend([mila.lined_up("a", 1), mila.lined_up("b", 1)]);
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(order(&party), ["a", "b"]);
+    assert_eq!(
+        party.lined_up.map(|next| next.track),
+        Some(track("a")),
+        "the speaker has it in its queue, and it cannot be taken out"
+    );
+}
+
+#[test]
+fn a_line_up_lasts_until_the_next_track_starts() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.extend([mila.lined_up("a", 1), mila.started("a", 1)]);
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.lined_up, None);
+    assert_eq!(order(&party), ["b"]);
+    assert!(!party.queue[0].lined_up);
+
+    ops.push(mila.lined_up("b", 1));
+    let party = Party::fold(&mila.key, &ops);
+    assert_eq!(party.lined_up.map(|next| next.track), Some(track("b")));
+}
+
+#[test]
+fn nothing_is_lined_up_before_the_first_track_plays() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let ops = [mila.claim(1), noor.add("a"), mila.lined_up("a", 1)];
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.lined_up, None, "there is nothing for it to follow");
+}
+
+#[test]
+fn only_the_player_lines_a_track_up() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.push(noor.lined_up("b", 1));
+    assert_eq!(
+        Party::fold(&mila.key, &ops).lined_up,
+        None,
+        "noor does not hold term 1"
+    );
+
+    ops.extend([mila.lined_up("a", 1), noor.claim(2)]);
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(
+        party.lined_up, None,
+        "a new player has another speaker, with nothing in its queue"
+    );
+    assert!(!party.queue[0].lined_up);
+}
+
+#[test]
+fn a_lined_up_track_that_left_the_queue_no_longer_stands() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let added = noor.add("a");
+    let before = vec![
+        mila.claim(1),
+        added.clone(),
+        ayo.add("b"),
+        mila.started("song", 1),
+        mila.lined_up("a", 1),
+    ];
+    let remove = Action::Host {
+        term: 0,
+        does: HostAction::Remove { member: noor.key },
+    };
+    let ways_out = [
+        noor.take_back(&added),
+        mila.host(0, HostAction::RemoveTrack { add: added.id }),
+        mila.op_at(1, remove),
+        noor.leave(false),
+        mila.dropped("a", 1),
+    ];
+
+    for out in ways_out {
+        let ops = [before.as_slice(), std::slice::from_ref(&out)].concat();
+        let party = Party::fold(&mila.key, &ops);
+
+        assert_eq!(order(&party), ["b"], "{:?}", out.action);
+        let next = party.lined_up.expect("the speaker still has it");
+        assert_eq!(next.track, track("a"));
+        assert!(!next.stands, "{:?}", out.action);
+        assert!(!party.queue[0].lined_up);
+    }
+}
+
+#[test]
+fn a_track_the_speaker_started_by_itself_began_before_it_was_written_down() {
+    let mila = Member::new();
+    let started = mila.op_at(
+        100_000_000,
+        Action::TrackStarted {
+            track: track("a"),
+            term: 1,
+            duration_ms: 180_000,
+            progress_ms: 2_500,
+        },
+    );
+
+    let party = Party::fold(&mila.key, &[mila.claim(1), mila.add("a"), started]);
+
+    let play = party.now_playing().expect("a track plays");
+    assert_eq!(play.started_at, 97_500_000);
+    assert_eq!(play.ends_at(), 277_500_000, "when the speaker is through");
+}
+
+#[test]
+fn a_party_that_winds_down_is_not_over_before_its_lined_up_track() {
+    const MINUTE: u64 = 60_000_000;
+    let (mila, noor) = (Member::new(), Member::new());
+    let started = |id: &str, at: u64| {
+        mila.op_at(
+            at,
+            Action::TrackStarted {
+                track: track(id),
+                term: 1,
+                duration_ms: 180_000,
+                progress_ms: 0,
+            },
+        )
+    };
+    let wind_down = HostAction::End {
+        how: Some(Ending::WindDown { until: 2 * MINUTE }),
+    };
+    let mut ops = vec![
+        mila.claim(1),
+        noor.add("a"),
+        started("song", 0),
+        mila.host(0, wind_down),
+    ];
+    assert!(Party::fold(&mila.key, &ops).over(3 * MINUTE));
+
+    ops.push(mila.lined_up("a", 1));
+    assert!(
+        !Party::fold(&mila.key, &ops).over(3 * MINUTE),
+        "the speaker moves on to it by itself"
+    );
+
+    ops.push(started("a", 3 * MINUTE));
+    let party = Party::fold(&mila.key, &ops);
+    assert!(!party.over(4 * MINUTE));
+    assert!(party.over(6 * MINUTE));
+}
+
+#[test]
+fn every_arrival_order_gives_the_same_party_with_a_line_up() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let cut = ayo.spend(Purchase::CutTheLine {
+        track: track("c"),
+        round: 0,
+    });
+    let ops = [
+        mila.claim(1),
+        noor.add("a"),
+        noor.add("b"),
+        ayo.add("c"),
+        mila.started("song", 1),
+        mila.lined_up("a", 1),
+        mila.lined_up("b", 1),
+        ayo.up("b"),
+        cut.clone(),
+        mila.settle(&cut, 1, true),
+    ];
+    let expected = Party::fold(&mila.key, &ops);
+    assert_eq!(
+        order(&expected),
+        ["a", "c", "b"],
+        "the lined-up track, then the one that cut the line"
+    );
+    assert_eq!(
+        expected.lined_up.as_ref().map(|next| &next.track),
+        Some(&track("a"))
+    );
+
+    // Ten operations are too many orderings to fold each. Every ordering
+    // of the last eight around the claim and the first add covers the
+    // rules here.
+    for mut shuffled in permutations(&ops[2..]) {
+        shuffled.extend_from_slice(&ops[..2]);
         assert_eq!(Party::fold(&mila.key, &shuffled), expected);
     }
 }
