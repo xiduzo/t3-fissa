@@ -192,6 +192,27 @@ impl Node {
             .map_err(network)
     }
 
+    /// Says that a device has a party, so that sync with it starts at once.
+    /// See [`Node::expect`].
+    ///
+    /// # Errors
+    ///
+    /// When the address book refuses the entry.
+    pub async fn expect_in(&self, peer: VerifyingKey, party: Topic) -> Result<(), Error> {
+        self.expect(peer, sync_membership(party)).await
+    }
+
+    /// Says that a device listens on a channel, so that this one joins it
+    /// there at once. Without it the two meet when discovery gets to that
+    /// device, which is after every device it knows and cannot reach.
+    ///
+    /// # Errors
+    ///
+    /// When the address book refuses the entry.
+    pub async fn expect(&self, peer: VerifyingKey, on: Topic) -> Result<(), Error> {
+        self.address_book.add_topic(peer, on).await.map_err(network)
+    }
+
     /// Opens a channel of small messages to and from every device on the
     /// network that opened the same one. Nothing on it is stored or signed,
     /// and a device only hears what is said while it listens.
@@ -412,6 +433,22 @@ pub(crate) fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     u64::try_from(since_epoch.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// What `p2panda-net` mixes a topic with to name the gossip overlay on which
+/// log sync finds the devices to sync with. Copied from its 0.8.3 source
+/// (`sync/actors/manager.rs`), where it is private. If an upgrade changes it,
+/// [`Node::expect_in`] stops helping and the test of a found device joining
+/// fails on its time limit.
+const SYNC_MEMBERSHIP_MIX: [u8; 32] = [
+    253, 6, 251, 217, 173, 228, 215, 244, 130, 181, 150, 142, 220, 244, 49, 219, 35, 94, 163, 197,
+    229, 93, 143, 227, 97, 61, 38, 202, 63, 250, 26, 233,
+];
+
+/// The topic of the overlay on which the devices of a party find each other
+/// for sync.
+fn sync_membership(party: Topic) -> Topic {
+    Hash::digest([party.as_bytes().as_slice(), SYNC_MEMBERSHIP_MIX.as_slice()].concat()).into()
 }
 
 #[cfg(test)]

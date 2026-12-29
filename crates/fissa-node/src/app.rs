@@ -329,7 +329,13 @@ impl App {
         peer: VerifyingKey,
         at: impl IntoIterator<Item = SocketAddr>,
     ) -> Result<(), AppError> {
-        Ok(self.runtime.block_on(self.node.know(peer, at))?)
+        self.runtime.block_on(async {
+            self.node.know(peer, at).await?;
+            // Every device listens in the lobby, so this one can be met there
+            // now, not when discovery gets to it.
+            self.node.expect(peer, self.lobby.topic()).await
+        })?;
+        Ok(())
     }
 
     /// Says how this member is shown, here and in every party from now on.
@@ -380,9 +386,20 @@ impl App {
     ///
     /// When the party cannot be joined.
     pub fn join(&self, invite: &Invite) -> Result<(), AppError> {
-        let fissa = self
-            .runtime
-            .block_on(self.node.join(invite.topic, invite.owner))?;
+        let fissa = self.runtime.block_on(async {
+            let fissa = self.node.join(invite.topic, invite.owner).await?;
+            // The invite names one device that has the party. Sync and
+            // search start with it now, not when discovery gets to it. Said
+            // after the join: sync drops a device that turns up before the
+            // topic is set up.
+            if invite.owner != self.me() {
+                self.node.expect_in(invite.owner, invite.topic).await?;
+                self.node
+                    .expect(invite.owner, search::topic(&invite.topic))
+                    .await?;
+            }
+            Ok::<_, node::Error>(fissa)
+        })?;
         let fissa = Arc::new(fissa);
         let searches = self.runtime.block_on(search::Searches::open(
             &self.node,

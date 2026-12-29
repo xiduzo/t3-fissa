@@ -276,6 +276,7 @@ fn here(party: &Party) -> u32 {
 /// What this device hears in the lobby and says there. Dropping it stops
 /// both.
 pub(super) struct Lobby {
+    topic: Topic,
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -296,7 +297,8 @@ impl Lobby {
         timing: Timing,
         changed: Arc<AtomicU64>,
     ) -> Result<Self, node::Error> {
-        let handle = node.gossip(topic(network_id)).await?;
+        let topic = topic(network_id);
+        let handle = node.gossip(topic).await?;
         let mut said = handle.subscribe();
         let shared = Arc::new(Shared {
             timing,
@@ -330,9 +332,15 @@ impl Lobby {
         });
 
         Ok(Self {
+            topic,
             shared,
             tasks: vec![listener, sweeper],
         })
+    }
+
+    /// The topic of the lobby. Every device of the network listens on it.
+    pub(super) const fn topic(&self) -> Topic {
+        self.topic
     }
 
     /// The parties this device hears, apart from the one it is in. The

@@ -52,12 +52,14 @@ cd crates/fissa-node && cargo run --example party -- host "Kitchen"   # a second
 
 - An iOS simulator and the Mac find each other over the local network; the Android emulator cannot (its network is private), so it only shows what needs no second device.
 - What only real phones can show: Spotify sign-in and playback on a Premium account, discovery between phones on real Wi-Fi, Bluetooth, the app in the background.
+- To time the finder without a second phone: `FISSA_MDNS=off cargo run --example party` on the Mac hears nothing by itself. Announce it with the id and port it prints (`dns-sd -R party _fissa._udp local <port> id=<id>`) and it must list the app's party within a few seconds.
 - The room finder (ADR-0009) is native code no test runs. On an iOS simulator, `dns-sd -B _fissa._udp` on the Mac must list the app while it is open and lose it when it goes to the background. To see it find others, announce a made-up device on the Mac (`dns-sd -R test _fissa._udp local 4444 id=<64 hex digits>`). On two real phones on one Wi-Fi, with at least one iPhone: a party hosted on one shows up on the other's home screen within ten seconds.
 - The QR scanner needs a camera, so a real phone: scan the code on the invite screen of another phone, and scan a code that is not an invite.
 - After a change to the player loop, check the line-up on a real Spotify device (ADR-0007): the next track starts by itself and is not restarted; it plays once after a skip in the last 20 seconds; a pause in Spotify in those seconds holds the party; with the phone locked the next track still starts.
 
 ## Known gaps
 
+- Which fields Spotify still sends to this app is not known: `product` on `/me` (the Premium note) and `linked_from` on a track (how the player knows a relinked track is the one it lined up). Both were taken away from some apps in February 2026. Look at a real answer on the first run with a real account.
 - No automated test drives the screens.
 - Nothing has run on a real phone yet.
 

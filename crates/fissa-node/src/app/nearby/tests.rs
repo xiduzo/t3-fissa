@@ -50,6 +50,60 @@ fn sees_the_kitchen(view: &crate::app::View) -> bool {
         .is_some_and(|party| party.name == "Mila's kitchen")
 }
 
+/// A phone that left the room stays in the address book, and p2panda's
+/// discovery goes through those it cannot reach before the one that just
+/// arrived. Two devices that find each other must not wait in that line: not
+/// to see the party, and not to join it.
+#[test]
+fn devices_that_just_found_each_other_do_not_wait_for_those_that_left() {
+    let (host, guest) = (app(), app());
+    kitchen(&host.0);
+    for _ in 0..8 {
+        let gone = app();
+        for stays in [&host, &guest] {
+            stays
+                .0
+                .know(gone.0.me(), [gone.1])
+                .expect("the address is known");
+        }
+        drop(gone);
+    }
+    // Long enough for discovery to be busy with them.
+    std::thread::sleep(Duration::from_secs(4));
+
+    // Each one's room finder sees the other.
+    meet(&host, &guest);
+    let told = Instant::now();
+    eventually(&guest.0, "the guest hears of the party", sees_the_kitchen);
+
+    let waited = told.elapsed();
+    assert!(
+        waited < Duration::from_secs(5),
+        "the guest waited {waited:?} behind devices that are gone"
+    );
+
+    // And the party it then joins is there as fast: the queue, and the host
+    // seeing the guest.
+    let invite: Invite = guest.0.view().nearby[0]
+        .invite
+        .parse()
+        .expect("the beacon carries an invite");
+    guest.0.join(&invite).expect("the guest joins");
+    let joined = Instant::now();
+    eventually(&guest.0, "the guest has the queue", |view| {
+        view.queue.len() == 1
+    });
+    eventually(&host.0, "the host sees the guest", |view| {
+        view.members.len() == 2
+    });
+
+    let waited = joined.elapsed();
+    assert!(
+        waited < Duration::from_secs(5),
+        "joining took {waited:?} behind devices that are gone"
+    );
+}
+
 #[test]
 fn a_device_finds_a_party_on_its_network_and_joins_it_with_no_invite() {
     let (host, guest) = (app(), app());

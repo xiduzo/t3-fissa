@@ -58,3 +58,15 @@ node does not know it exists.
 - **A node in a terminal does not announce the service**, so a real iPhone does not
   find the `party` example by itself. `dns-sd -R <name> _fissa._udp local <port>
   id=<node id>` on the Mac announces it by hand.
+- **A found device is also told to the address book as a listener in the lobby**,
+  and the owner named in an invite as a device that has the party. p2panda's
+  discovery would learn both by itself, but it visits the devices it knows one at a
+  time and waits longer after each it cannot reach. A phone that left the room, or
+  whose app is in the background, is such a device. Measured with six of them:
+  17 seconds until a new device heard the party, and 15 to more than 30 until it
+  had the queue after joining. With the hints: under half a second for both. The
+  hint for the party names an overlay that `p2panda-net` derives with a private
+  constant, copied into `node.rs`. A test with eight departed devices fails on its
+  time limit if an upgrade changes it.
+- **The owner named in an invite may have gone home.** Then joining falls back to
+  discovery's pace. The beacon does not say which device sent it.

@@ -14,10 +14,20 @@
 //! <id>`, `clear <id>`, `take <id>`, `join <number>` (a nearby party, by its
 //! number in the list), `skip`, `host <number>` (hand over to a
 //! member, by their number in the list), `remove <number>`, `end`, `quit`.
+//! `know <node id> <ip:port>` tells it where another device is, as the app's
+//! room finder does.
 //! Points are spent with `boost <id>`, `cut <id>`, `duel <id>`, `shield <id>`
 //! and `spot`, and `pick <id>` votes in the duel that is open. Nobody plays
 //! from the command line, so a spend waits for a device that does.
 //! The party is printed whenever it changes.
+//!
+//! `FISSA_MDNS=off` turns the node's own discovery off, so nothing finds it
+//! but the app's room finder (ADR-0009). Announce it by hand with the id and
+//! the port it prints:
+//!
+//! ```sh
+//! dns-sd -R party _fissa._udp local <port> id=<id>
+//! ```
 
 use std::io::BufRead;
 use std::sync::Arc;
@@ -29,7 +39,13 @@ use fissa_node::spotify::Track;
 
 fn main() -> Result<(), AppError> {
     let mut args = std::env::args().skip(1);
-    let app = Arc::new(App::start(Settings::for_the_app(None))?);
+    let mut settings = Settings::for_the_app(None);
+    settings.mdns = std::env::var("FISSA_MDNS").as_deref() != Ok("off");
+    let app = Arc::new(App::start(settings)?);
+    match app.port() {
+        Some(port) => println!("node: {} on UDP port {port}", app.me().to_hex()),
+        None => println!("node: {}", app.me().to_hex()),
+    }
     match (args.next().as_deref(), args.next()) {
         (Some("host"), name) => println!("invite: {}", app.host(name.as_deref())?),
         (Some("join"), Some(invite)) => app.join(&invite.parse()?)?,
@@ -91,12 +107,20 @@ fn main() -> Result<(), AppError> {
             (Some(command @ ("boost" | "cut" | "duel" | "shield" | "spot" | "pick")), id) => {
                 market(&app, command, id)
             }
+            (Some("know"), Some(id)) => {
+                let (Ok(peer), Some(Ok(at))) = (id.parse(), words.next().map(str::parse)) else {
+                    eprintln!("know <node id> <ip:port>");
+                    continue;
+                };
+                app.know(peer, [at])
+            }
             (Some("quit"), None) => break,
             _ => {
                 eprintln!(
                     "name <name> | add <id> <name> | up <id> | down <id> | clear <id> | take <id> \
                      | skip | host <number> | remove <number> | end | boost <id> | cut <id> \
-                     | duel <id> | shield <id> | spot | pick <id> | quit"
+                     | duel <id> | shield <id> | spot | pick <id> | know <node id> <ip:port> \
+                     | quit"
                 );
                 Ok(())
             }
