@@ -131,6 +131,9 @@ android {
   defaultConfig {
     versionCode 1
     versionName "1.0.0"
+    // Goes along with the library, so the app's R8 keeps the names that
+    // crates/fissa-mobile looks up.
+    consumerProguardFiles "consumer-rules.pro"
   }
   sourceSets {
     main {

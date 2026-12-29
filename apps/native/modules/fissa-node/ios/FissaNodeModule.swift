@@ -34,7 +34,12 @@ public class FissaNodeModule: Module {
 
     AsyncFunction("call") { (op: String, request: String?, promise: Promise) in
       Self.calls.async {
-        promise.resolve(Self.answer(op, request))
+        let answer = Self.answer(op, request)
+        // From here on the node runs, and may ask things of the radio.
+        if op == "start" {
+          Radio.shared.listen()
+        }
+        promise.resolve(answer)
       }
     }
 
@@ -51,10 +56,18 @@ public class FissaNodeModule: Module {
 
     OnAppEntersBackground {
       self.finder.pause()
+      Radio.shared.pause()
     }
 
     OnAppEntersForeground {
       self.finder.resume()
+      Radio.shared.resume()
+    }
+
+    // Also after the owner answered the question about Bluetooth: iOS
+    // does not always say that the answer changed something.
+    OnAppBecomesActive {
+      Radio.shared.resume()
     }
 
     OnDestroy {

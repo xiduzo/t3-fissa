@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    What the radio needs (Radio.kt). It is here and not only in app.json
+    because app.json cannot say `neverForLocation` or `maxSdkVersion`.
+  -->
+
+  <!-- Android 12 and up: the owner allows these three as "nearby devices". -->
+  <!-- The search only looks for tags of the party, never for where the phone is. -->
+  <uses-permission
+    android:name="android.permission.BLUETOOTH_SCAN"
+    android:usesPermissionFlags="neverForLocation" />
+  <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+  <!-- Android 10 and 11, where a search needs the permission for the phone's place. -->
+  <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+
+  <!-- A phone without Bluetooth LE can still install the app: it syncs over Wi-Fi. -->
+  <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+</manifest>
