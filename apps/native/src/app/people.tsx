@@ -1,5 +1,5 @@
-// The People tab: who the host is and who is in the room. The host hands
-// over or removes someone from here.
+// Who the host is and who is in the room, opened from the faces above the
+// queue. The host hands over or removes someone from here.
 
 import { Redirect, router } from "expo-router";
 import type { Person } from "fissa-node";
@@ -26,7 +26,7 @@ export default function People() {
 
   if (party === null) {
     return (
-      <Screen tabbed>
+      <Screen headed>
         <Title>Who's here</Title>
         <Skeleton height={260} radius={24} />
         <Skeleton height={20} width="50%" />
@@ -52,7 +52,7 @@ export default function People() {
   );
 
   return (
-    <Screen scroll tabbed>
+    <Screen headed scroll>
       <Title>Who's here</Title>
       <HostCard
         canHandOver={here.some((member) => !member.isMe)}

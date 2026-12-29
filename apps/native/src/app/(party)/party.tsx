@@ -141,6 +141,8 @@ export default function Party() {
   const list = (
     <FlatList
       contentContainerStyle={styles.list}
+      // The header above the list hides it from the tab bar's own inset, so ask for it here.
+      contentInsetAdjustmentBehavior="automatic"
       data={queue}
       keyExtractor={(waiting) => waiting.track.id}
       ListEmptyComponent={
@@ -188,10 +190,15 @@ export default function Party() {
 
   return (
     <Screen gap={space.m} tabbed>
-      <PartyHeader onPeople={() => router.navigate("/people")} onPoints={() => router.push("/points")} party={party} />
+      <PartyHeader onPeople={() => router.push("/people")} onPoints={() => router.push("/points")} party={party} />
       {wide ? (
         <View style={styles.columns}>
-          <ScrollView contentContainerStyle={styles.side} showsVerticalScrollIndicator={false} style={styles.sideWidth}>
+          <ScrollView
+            contentContainerStyle={styles.side}
+            contentInsetAdjustmentBehavior="automatic"
+            showsVerticalScrollIndicator={false}
+            style={styles.sideWidth}
+          >
             {stage}
           </ScrollView>
           {list}

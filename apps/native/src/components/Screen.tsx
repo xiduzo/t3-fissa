@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { space, useColors, WIDE } from "@/lib/theme";
+
+import { OnLight } from "./Surface";
 
 interface Props {
   children: ReactNode;
@@ -10,6 +12,12 @@ interface Props {
   scroll?: boolean;
   /** Stays at the bottom, above the home indicator: a main button, the tab bar. */
   footer?: ReactNode;
+  /**
+   * News that stays at the bottom, on the theme's light colour from edge to
+   * edge: "2 songs added". It runs on behind the home indicator, but stops above
+   * the tab bar: the light labels in its glass cannot be read on a light colour.
+   */
+  bar?: ReactNode;
   /** Side padding of 24 and a gap of 24 between children. Default true. */
   padded?: boolean;
   /** Space between children when `padded`. Default 24. */
@@ -24,9 +32,11 @@ interface Props {
 }
 
 /** A full screen in the party's theme, clear of the notch and home indicator. */
-export function Screen({ children, scroll = false, footer, padded = true, gap = space.l, tabbed = false, headed = false }: Props) {
+export function Screen({ children, scroll = false, footer, bar, padded = true, gap = space.l, tabbed = false, headed = false }: Props) {
   const color = useColors();
   const inset = useSafeAreaInsets();
+  // On iOS the tab bar floats over the screen and is part of the inset. On Android it has its own place.
+  const under = tabbed && Platform.OS !== "ios" ? 0 : inset.bottom;
   const content = [styles.content, padded && { paddingHorizontal: space.l, gap }];
   return (
     <View
@@ -35,7 +45,7 @@ export function Screen({ children, scroll = false, footer, padded = true, gap = 
         {
           backgroundColor: color.background,
           paddingTop: headed ? 0 : inset.top + space.s,
-          paddingBottom: tabbed ? 0 : inset.bottom,
+          paddingBottom: tabbed || bar != null ? 0 : inset.bottom,
         },
       ]}
     >
@@ -54,6 +64,15 @@ export function Screen({ children, scroll = false, footer, padded = true, gap = 
         <View style={[styles.fill, content]}>{children}</View>
       )}
       {footer !== undefined && <View style={styles.footer}>{footer}</View>}
+      {bar != null && (
+        <OnLight>
+          <View style={[{ backgroundColor: color.light }, tabbed ? { marginBottom: under === 0 ? 0 : under + space.s } : { paddingBottom: under }]}>
+            <View accessibilityLiveRegion="polite" style={styles.bar}>
+              {bar}
+            </View>
+          </View>
+        </OnLight>
+      )}
     </View>
   );
 }
@@ -63,6 +82,16 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { width: "100%", maxWidth: WIDE, alignSelf: "center" },
   scrolled: { paddingBottom: space.l },
+  bar: {
+    width: "100%",
+    maxWidth: WIDE,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.m,
+    paddingHorizontal: space.l,
+    paddingVertical: space.m,
+  },
   footer: {
     width: "100%",
     maxWidth: WIDE,

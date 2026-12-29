@@ -1,6 +1,6 @@
 import { BottomSheet, RNHostView } from "@expo/ui";
 import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 
 import { space, useColors } from "@/lib/theme";
 
@@ -51,5 +51,11 @@ export function Sheet({ visible, onClose, title, body, children, tone = "light" 
 
 const styles = StyleSheet.create({
   // The padding is here, not on the sheet: the sheet lays its content out at full width.
-  content: { gap: 18, paddingHorizontal: space.l, paddingTop: space.s, paddingBottom: space.xl },
+  content: {
+    gap: 18,
+    paddingHorizontal: space.l,
+    // iOS draws the grabber over the content; Android gives its handle a row of its own.
+    paddingTop: Platform.OS === "ios" ? space.l + space.s : space.s,
+    paddingBottom: space.xl,
+  },
 });

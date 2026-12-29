@@ -19,7 +19,7 @@ The designs are on the page "New design" of `fissa.pen`. The code is in `apps/na
 
 | Part | What it is on the device | Where |
 |---|---|---|
-| The party's tabs | `NativeTabs`: the system tab bar, with the people count as its badge | `app/(party)/_layout.tsx` |
+| The party's tabs | `NativeTabs`: the system tab bar with Queue, Add and Settings. Who's here is not a tab: it opens from the faces above the queue | `app/(party)/_layout.tsx` |
 | Header, back, close | The native stack header. iOS modals get a `Stack.Toolbar` Close button; Android has its back arrow | `app/_layout.tsx`, `CloseButton` |
 | Search | The header's search bar (`Stack.SearchBar`). The list under it is the screen's one scroll view, so iOS can move it under the header | `app/(party)/add/` |
 | Settings | The system's grouped list: `FieldGroup` with `ListItem` rows (a SwiftUI form, a Material connected list) | `app/(party)/rules.tsx` |
@@ -44,7 +44,7 @@ Rules for a native part:
 
 Ours, and drawn by us, is what only Fissa has: what plays now, queue rows and votes, the duel, covers, faces, pills, banners and cards.
 
-Not native yet: the wrap-up screen's choices (drawn radio rows), the rows of the name, speaker and points screens (`Row`), and the progress bar. The Queue and People tabs keep a drawn title; Add has the header's.
+Not native yet: the wrap-up screen's choices (drawn radio rows), the rows of the name, speaker and points screens (`Row`), and the progress bar. The Queue tab and the Who's here screen keep a drawn title; Add has the header's.
 
 ## Colour
 
@@ -117,7 +117,7 @@ The platform's symbols, through `Icon` (`<Icon name="arrow-up" size={20} />`). A
 
 | Component | What it is |
 |---|---|
-| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer`; `tabbed` in a party tab, `headed` under a native header |
+| `Screen` | Safe area, background, side padding, optional scroll and a fixed `footer`; `bar` for news on the light colour, edge to edge at the bottom, right above the tab bar ("2 songs added"); `tabbed` in a party tab, `headed` under a native header |
 | `Text`, `Title` | Type variants and tones |
 | `Button` | `primary`, `outline`, `quiet`, `ghost`; `large` (57 high, full width) or `small` (31 high pill, such as "Add" and "Vote"); `busy`, `disabled`; `tone="problem"` |
 | `IconButton` | Round: `plain`, `filled`, `outline`, `soft` |
@@ -153,7 +153,7 @@ Every screen has these, and a component for each:
 | Empty | `EmptyState` with what to do next |
 | Wrong, and the member can fix it | `Banner kind="problem"` with an action |
 | Waiting (offline, reconnecting) | `Banner kind="pending"`; say what is kept |
-| Done | The thing itself changes (a filled arrow, a check); a light bar for "added" |
+| Done | The thing itself changes (a filled arrow, a check); the light `Screen bar` at the bottom for "added" |
 
 ## Copy
 

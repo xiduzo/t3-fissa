@@ -30,6 +30,9 @@ export function Native({ children, wide = false, tone = "accent", label, style }
     <Host
       accessibilityLabel={label}
       colorScheme={onLight ? "light" : "dark"}
+      // The screen already keeps clear of the edges. Without this, SwiftUI pushes a
+      // control down in its own box when it scrolls under the status bar.
+      ignoreSafeArea="all"
       matchContents={wide ? { vertical: true } : true}
       seedColor={seed}
       style={[wide && { alignSelf: "stretch" }, style]}

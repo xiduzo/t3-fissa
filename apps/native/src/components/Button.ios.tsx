@@ -14,6 +14,7 @@ import { useColors } from "@/lib/theme";
 import type { ButtonProps } from "./Button.types";
 import { symbol } from "./Icon";
 import { Native } from "./Native";
+import { useOnLight } from "./Surface";
 
 const styles = {
   primary: "borderedProminent",
@@ -35,11 +36,14 @@ export function Button({
   label,
 }: ButtonProps) {
   const color = useColors();
+  const onLight = useOnLight();
   const large = size === "large";
   const image = icon === undefined ? undefined : symbol(icon);
   // SwiftUI writes white on a filled button. On the party's bright accent that
   // cannot be read, so a filled button that can be pressed gets the dark ink.
-  const ink = kind === "primary" && !disabled && !busy ? [foregroundStyle(color.onAccent)] : [];
+  // On a light surface the button itself is dark, and its ink is light.
+  const filledInk = onLight && tone !== "problem" ? color.light : color.onAccent;
+  const ink = kind === "primary" && !disabled && !busy ? [foregroundStyle(filledInk)] : [];
   return (
     <Native label={label} tone={tone} wide={large}>
       <SwiftButton

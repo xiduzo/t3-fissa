@@ -6,7 +6,6 @@ import type { SearchBarCommands } from "react-native-screens";
 
 import { Banner } from "@/components/Banner";
 import { Button } from "@/components/Button";
-import { Card } from "@/components/Card";
 import { EmptyState } from "@/components/EmptyState";
 import { Icon } from "@/components/Icon";
 import { IconButton } from "@/components/IconButton";
@@ -180,24 +179,22 @@ export default function Add() {
     search.current?.cancelSearch();
     router.push("/songs");
   };
-  // Above the list, not at the bottom: there the tab bar is.
   const tally =
     count === 0 ? null : (
-      <Card kind="light" style={styles.added}>
-        <View accessibilityLiveRegion="polite" style={styles.text}>
-          <Text variant="item">{songs(count)} added</Text>
-          <Text tone="muted" variant="caption">
+      <>
+        <View style={styles.text}>
+          <Text variant="subhead">{songs(count)} added</Text>
+          <Text tone="muted" variant="small">
             See when each one plays in Your songs.
           </Text>
         </View>
         <Button label="Done, show your songs" onPress={done} size="small" title="Done" />
-      </Card>
+      </>
     );
 
   if (signedOut) {
     return (
-      <Screen headed scroll tabbed>
-        {tally}
+      <Screen bar={tally} headed scroll tabbed>
         <SpotifyCard
           onSignedIn={() => {
             setLost(false);
@@ -299,7 +296,6 @@ export default function Add() {
   /** What stays above every list and every state of this screen. */
   const above = (
     <View style={styles.above}>
-      {tally}
       {asked === "" && !guest && <Segmented onChange={setShow} options={shows} value={show} />}
       {closed ? (
         <Banner
@@ -483,7 +479,7 @@ export default function Add() {
   };
 
   return (
-    <Screen headed padded={false} tabbed>
+    <Screen bar={tally} headed padded={false} tabbed>
       <Stack.SearchBar
         autoCapitalize="none"
         headerIconColor={color.text}
@@ -509,6 +505,5 @@ const styles = StyleSheet.create({
   above: { gap: space.m, paddingTop: space.s, paddingBottom: space.m },
   guest: { gap: space.m },
   text: { flex: 1, gap: 2 },
-  added: { flexDirection: "row", alignItems: "center" },
   check: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
 });

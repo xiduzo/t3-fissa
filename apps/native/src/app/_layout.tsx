@@ -81,8 +81,9 @@ export default function Layout() {
         <Stack.Screen name="join" options={header} />
         <Stack.Screen name="speaker" options={{ ...header, presentation: "modal" }} />
         <Stack.Screen name="invite" options={{ ...header, presentation: "modal" }} />
-        {/* In a party: the queue, adding songs, the people and the settings are tabs. */}
+        {/* In a party: the queue, adding songs and the settings are tabs. */}
         <Stack.Screen name="(party)" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="people" options={header} />
         <Stack.Screen name="songs" options={header} />
         <Stack.Screen name="points" options={header} />
         <Stack.Screen name="wrap-up" options={{ presentation: "modal" }} />

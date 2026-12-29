@@ -291,7 +291,7 @@ export default function RulesScreen() {
         onClose={() => setSheet(null)}
         onHandOverFirst={() => {
           setSheet(null);
-          router.navigate("/people");
+          router.push("/people");
         }}
         party={party}
         visible={sheet === "leave"}
