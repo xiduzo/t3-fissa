@@ -14,7 +14,7 @@ import { Asker } from "@/components/Asker";
 import { iconFont } from "@/lib/iconFont";
 import { startNode } from "@/lib/party";
 import { restore } from "@/lib/spotify";
-import { useColors } from "@/lib/theme";
+import { useColors, useWide } from "@/lib/theme";
 
 // Fissa is dark in every theme. The platform's own parts follow: the header's
 // buttons, menus, alerts, the keyboard.
@@ -22,6 +22,7 @@ Appearance.setColorScheme("dark");
 
 export default function Layout() {
   const color = useColors();
+  const wide = useWide();
   const [loaded, failed] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -52,6 +53,12 @@ export default function Layout() {
     headerBackButtonDisplayMode: "minimal",
   } as const;
 
+  // On an iPad or a Mac a modal screen with a header is the platform's form
+  // sheet: a panel in the middle of the window. On a phone it is a page that
+  // slides up.
+  // Android keeps the page: its form sheet is a bottom sheet, not looked at yet.
+  const modal = wide && Platform.OS === "ios" ? "formSheet" : "modal";
+
   const theme = {
     ...DarkTheme,
     colors: {
@@ -79,13 +86,14 @@ export default function Layout() {
         <Stack.Screen name="welcome" />
         <Stack.Screen name="name" options={header} />
         <Stack.Screen name="join" options={header} />
-        <Stack.Screen name="speaker" options={{ ...header, presentation: "modal" }} />
-        <Stack.Screen name="invite" options={{ ...header, presentation: "modal" }} />
+        <Stack.Screen name="speaker" options={{ ...header, presentation: modal }} />
+        <Stack.Screen name="invite" options={{ ...header, presentation: modal }} />
         {/* In a party: the queue, adding songs and the settings are tabs. */}
         <Stack.Screen name="(party)" options={{ gestureEnabled: false }} />
         <Stack.Screen name="people" options={header} />
         <Stack.Screen name="songs" options={header} />
         <Stack.Screen name="points" options={header} />
+        {/* Not a form sheet: without a header its scrolling content does not show in one (react-native-screens 4.31). */}
         <Stack.Screen name="wrap-up" options={{ presentation: "modal" }} />
         <Stack.Screen name="recap" options={{ gestureEnabled: false }} />
         <Stack.Screen name="gallery" />

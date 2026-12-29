@@ -4,7 +4,7 @@
 import { Redirect, router } from "expo-router";
 import type { Person } from "fissa-node";
 import { useState } from "react";
-import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { EmptyState } from "@/components/EmptyState";
 import { HostCard } from "@/components/host/HostCard";
@@ -16,12 +16,11 @@ import { Skeleton } from "@/components/Skeleton";
 import { Text, Title } from "@/components/Text";
 import { useNow } from "@/lib/format";
 import { useParty } from "@/lib/party";
-import { font, WIDE } from "@/lib/theme";
+import { font } from "@/lib/theme";
 
 export default function People() {
   const party = useParty();
   const now = useNow(30_000);
-  const { width } = useWindowDimensions();
   const [picking, setPicking] = useState(false);
 
   if (party === null) {
@@ -39,11 +38,10 @@ export default function People() {
 
   const here = party.members.filter((member) => member.here);
   const gone = party.members.filter((member) => !member.here);
-  const columns = width >= WIDE ? 6 : 3;
 
   const tile = (person: Person) => (
     <PersonTile
-      columns={columns}
+      columns={3}
       key={person.id}
       now={now}
       hosted={party.isHost && !person.isMe}

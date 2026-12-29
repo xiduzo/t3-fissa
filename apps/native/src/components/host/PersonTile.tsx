@@ -5,7 +5,7 @@ import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { Avatar } from "@/components/Avatar";
 import { Text } from "@/components/Text";
 import { personName } from "@/lib/format";
-import { space, WIDE } from "@/lib/theme";
+import { COLUMN, space } from "@/lib/theme";
 
 import { askHandOver, askRemove } from "./asks";
 import { count } from "./words";
@@ -50,7 +50,7 @@ export function PersonTile({ person, now, columns, hosted = false }: Props) {
   // In points, not a share: the menu sizes itself to what is in it. Rounded
   // down, so the last tile of a line never wraps on a rounding error.
   const window = useWindowDimensions().width;
-  const width = { width: Math.floor((Math.min(window, WIDE) - 2 * space.l) / columns) };
+  const width = { width: Math.floor(Math.min(window - 2 * space.l, COLUMN) / columns) };
   if (!hosted) {
     return (
       <View accessible accessibilityLabel={under === null ? name : `${name}, ${under}`} style={width}>

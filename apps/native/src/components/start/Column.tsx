@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { space } from "@/lib/theme";
+import { COLUMN, space } from "@/lib/theme";
 
 interface Props {
   children: ReactNode;
@@ -38,7 +38,7 @@ export function Column({
 }
 
 const styles = StyleSheet.create({
-  column: { width: "100%", maxWidth: 560, alignSelf: "center" },
+  column: { width: "100%", maxWidth: COLUMN, alignSelf: "center" },
   fill: { flex: 1 },
   center: { justifyContent: "center", alignItems: "center" },
 });

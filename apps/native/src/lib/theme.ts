@@ -3,6 +3,7 @@
 // invite, so no device has to tell the others.
 
 import { useMemo } from "react";
+import { useWindowDimensions } from "react-native";
 
 import { useParty } from "./party";
 
@@ -197,5 +198,24 @@ export const type = {
 
 export type TypeVariant = keyof typeof type;
 
-/** From this width the party screen puts the queue beside what plays. */
+/**
+ * How wide a screen's content gets: a column a thumb could cross. On a tablet
+ * or a Mac it sits in the middle of the window.
+ */
+export const COLUMN = 560;
+
+/** How wide the Queue tab gets with the queue beside what plays. */
 export const WIDE = 900;
+
+/** The smallest window that counts as wide. An 8-inch tablet upright is 744 wide; a phone on its side is under 500 high. */
+const ROOMY = { width: 700, height: 600 } as const;
+
+/**
+ * True on a tablet and in a large window. The Queue tab then puts the queue
+ * beside what plays, and a modal screen is a form sheet. A phone is never
+ * wide: on its side it has the width but not the height.
+ */
+export function useWide(): boolean {
+  const { width, height } = useWindowDimensions();
+  return width >= ROOMY.width && height >= ROOMY.height;
+}

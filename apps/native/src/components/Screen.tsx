@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { space, useColors, WIDE } from "@/lib/theme";
+import { COLUMN, space, useColors, WIDE } from "@/lib/theme";
 
 import { OnLight } from "./Surface";
 
@@ -29,15 +29,32 @@ interface Props {
   tabbed?: boolean;
   /** The screen has the platform's header above it, which keeps it clear of the top. */
   headed?: boolean;
+  /**
+   * Lets the content grow to `WIDE`, for the Queue tab's two columns. Default
+   * false: the content, the footer and the bar stay one column of `COLUMN`,
+   * in the middle of a tablet or a Mac window.
+   */
+  wide?: boolean;
 }
 
 /** A full screen in the party's theme, clear of the notch and home indicator. */
-export function Screen({ children, scroll = false, footer, bar, padded = true, gap = space.l, tabbed = false, headed = false }: Props) {
+export function Screen({
+  children,
+  scroll = false,
+  footer,
+  bar,
+  padded = true,
+  gap = space.l,
+  tabbed = false,
+  headed = false,
+  wide = false,
+}: Props) {
   const color = useColors();
   const inset = useSafeAreaInsets();
   // On iOS the tab bar floats over the screen and is part of the inset. On Android it has its own place.
   const under = tabbed && Platform.OS !== "ios" ? 0 : inset.bottom;
-  const content = [styles.content, padded && { paddingHorizontal: space.l, gap }];
+  const width = wide ? styles.wide : styles.column;
+  const content = [width, padded && { paddingHorizontal: space.l, gap }];
   return (
     <View
       style={[
@@ -63,11 +80,11 @@ export function Screen({ children, scroll = false, footer, bar, padded = true, g
       ) : (
         <View style={[styles.fill, content]}>{children}</View>
       )}
-      {footer !== undefined && <View style={styles.footer}>{footer}</View>}
+      {footer !== undefined && <View style={[width, styles.footer]}>{footer}</View>}
       {bar != null && (
         <OnLight>
           <View style={[{ backgroundColor: color.light }, tabbed ? { marginBottom: under === 0 ? 0 : under + space.s } : { paddingBottom: under }]}>
-            <View accessibilityLiveRegion="polite" style={styles.bar}>
+            <View accessibilityLiveRegion="polite" style={[width, styles.bar]}>
               {bar}
             </View>
           </View>
@@ -80,12 +97,11 @@ export function Screen({ children, scroll = false, footer, bar, padded = true, g
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   fill: { flex: 1 },
-  content: { width: "100%", maxWidth: WIDE, alignSelf: "center" },
+  // The side padding of 24 is inside these widths.
+  column: { width: "100%", maxWidth: COLUMN + 2 * space.l, alignSelf: "center" },
+  wide: { width: "100%", maxWidth: WIDE, alignSelf: "center" },
   scrolled: { paddingBottom: space.l },
   bar: {
-    width: "100%",
-    maxWidth: WIDE,
-    alignSelf: "center",
     flexDirection: "row",
     alignItems: "center",
     gap: space.m,
@@ -93,9 +109,6 @@ const styles = StyleSheet.create({
     paddingVertical: space.m,
   },
   footer: {
-    width: "100%",
-    maxWidth: WIDE,
-    alignSelf: "center",
     paddingHorizontal: space.l,
     paddingTop: space.s,
     paddingBottom: space.s,
