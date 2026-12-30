@@ -1,12 +1,18 @@
 // The app's side of the door into the Fissa node (crates/fissa-mobile).
-// Every operation is a name and a JSON request, answered with JSON.
+// Every operation is a name and a JSON request, answered with JSON. What
+// changes is pushed: see `onView` and `onGlance`.
 
-import { requireNativeModule } from "expo";
+import { type EventSubscription, NativeModule, requireNativeModule } from "expo";
 
 /** Must equal `ABI_VERSION` in crates/fissa-mobile/src/lib.rs. */
 const ABI_VERSION = 2;
 
-interface Native {
+type Pushed = {
+  view: (event: { json: string }) => void;
+  glance: (event: { json: string }) => void;
+};
+
+declare class Native extends NativeModule<Pushed> {
   abiVersion(): number;
   call(op: string, request: string | null): Promise<string>;
   callSync(op: string, request: string | null): string;
@@ -466,9 +472,51 @@ export async function start(
   return started;
 }
 
-/** Moves whenever `view()` may show something new. Cheap: poll it. */
-export function version(): number {
-  return unwrap<number>(door().callSync("version", null));
+/**
+ * Hears every new view, for as long as the app is on the screen. Rust pushes
+ * it: nothing asks on a timer. A view is everything a screen shows, so one
+ * that was missed costs nothing. What came before the listener does not come
+ * again: read `view()` once after this.
+ */
+export function onView(listener: (view: View) => void): EventSubscription {
+  return door().addListener("view", ({ json }) => listener(JSON.parse(json) as View));
+}
+
+/** A track, as it is shown outside the app. */
+export interface GlanceTrack {
+  id: string;
+  name: string;
+  artists: string[];
+  image: string | null;
+  explicit: boolean;
+}
+
+/** The party in one look, for a Live Activity or a notification. */
+export interface Glance {
+  /** Null when this device is not in a party. */
+  party: {
+    name: string;
+    /** How many members are here. */
+    people: number;
+    over: boolean;
+    playing: (GlanceTrack & { startedAtMs: number; endsAtMs: number }) | null;
+    next: GlanceTrack | null;
+    /** How many tracks wait. */
+    waiting: number;
+    iAmThePlayer: boolean;
+    /**
+     * Until when the music goes on without the player's phone: what plays,
+     * and what its speaker already holds.
+     */
+    musicUntilMs: number | null;
+  } | null;
+  /** Moves when the Spotify tokens to keep changed: read `keys()`. */
+  signIn: number;
+}
+
+/** Hears every new glance, also while the app is off the screen. */
+export function onGlance(listener: (glance: Glance) => void): EventSubscription {
+  return door().addListener("glance", ({ json }) => listener(JSON.parse(json) as Glance));
 }
 
 export function view(): View {
@@ -501,16 +549,41 @@ export function leave(keepTracks = true): Promise<null> {
   return call("leave", { keepTracks });
 }
 
+/** A Spotify sign-in, as the node uses it and the app keeps it. */
+export interface Keys {
+  clientId: string;
+  accessToken: string;
+  refreshToken: string;
+  /** When the access token expires, in ms since 1970. */
+  expiresAtMs: number;
+}
+
 /**
- * Hands the node a Spotify access token. Call again after a refresh.
+ * Signs the node in to Spotify. From here on the node keeps the sign-in good
+ * by itself, also while no JavaScript runs. When that changes the tokens,
+ * `Glance.signIn` moves: keep what `keys()` then says.
+ *
  * `play` says whether this device may become the player; leave it out to
  * keep that as it was. It starts as no.
  */
 export function signIn(
-  accessToken: string,
+  keys: Keys,
   options: { device?: string; play?: boolean } = {},
 ): Promise<null> {
-  return call("signIn", { accessToken, ...options });
+  return call("signIn", { ...keys, ...options });
+}
+
+/** The tokens as they are now. Null when nobody is signed in, or Spotify ended the sign-in. */
+export function keys(): Keys | null {
+  return unwrap<Keys | null>(door().callSync("keys", null));
+}
+
+/**
+ * Asks Spotify for a new access token now. `signedOut`: the member has to
+ * sign in again. `later`: Spotify could not be reached, the sign-in is good.
+ */
+export function renew(): Promise<"fresh" | "signedOut" | "later"> {
+  return call("renew");
 }
 
 /** Forgets the Spotify sign-in. The device stops being a player. */

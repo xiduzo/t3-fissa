@@ -1,4 +1,4 @@
-// The C surface of crates/fissa-mobile. Written by hand: it is six
+// The C surface of crates/fissa-mobile. Written by hand: it is seven
 // functions, and it changes only when `ABI_VERSION` in that crate does.
 
 #ifndef FISSA_MOBILE_H
@@ -15,6 +15,13 @@ char *fissa_call(const char *op, const char *request);
 void fissa_string_free(char *answer);
 
 uint32_t fissa_abi_version(void);
+
+// Sleeps until there is something newer than this door last gave out, at
+// most `wait_ms`. `what` is "view", everything a screen shows, or "glance",
+// a line for outside the app. Returns JSON to give back with
+// `fissa_string_free`, or null: nothing new within the wait, or the node has
+// not started, and then it waited all the same. One thread for each `what`.
+char *fissa_next(const char *what, uint32_t wait_ms);
 
 // The three below carry a Bluetooth link (ADR-0010). The caller owns every
 // buffer. Each waits, so call them from threads of your own.

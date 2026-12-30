@@ -1,13 +1,12 @@
 // Spotify sign-in on the device: authorization code with PKCE, so there is
 // no client secret and no server of ours. The tokens stay in secure storage
-// and the access token is handed to the node.
+// and are handed to the node, which keeps the sign-in good.
 
 import * as AuthSession from "expo-auth-session";
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import * as fissa from "fissa-node";
-import { AppState } from "react-native";
 
 import { look } from "./party";
 
@@ -48,9 +47,6 @@ const TOKENS = "fissa.spotify-tokens";
  */
 const NAME = "fissa.spotify-name";
 
-/** Refresh this long before the access token expires. */
-const EARLY_MS = 5 * 60 * 1000;
-
 interface Tokens {
   accessToken: string;
   refreshToken: string;
@@ -62,113 +58,80 @@ interface Tokens {
   device?: string;
 }
 
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-/** Try a refresh again this long after Spotify could not be reached. */
-const RETRY_MS = 30 * 1000;
-
 async function kept(): Promise<Tokens | null> {
   const stored = await SecureStore.getItemAsync(TOKENS);
   return stored === null ? null : (JSON.parse(stored) as Tokens);
 }
 
 function keep(tokens: Tokens): Promise<void> {
-  return SecureStore.setItemAsync(TOKENS, JSON.stringify(tokens));
+  return SecureStore.setItemAsync(TOKENS, JSON.stringify(tokens), {
+    // The node renews the tokens while the phone is locked, too.
+    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+  });
 }
 
-/**
- * Keeps what Spotify answered and hands the access token to the node. `was`
- * is what the device kept until now: a refresh carries its choices over.
- */
-async function use(
-  answer: AuthSession.TokenResponse,
-  play: boolean,
-  was?: Tokens,
-): Promise<void> {
-  const tokens: Tokens = {
-    accessToken: answer.accessToken,
-    // When Spotify sends a new refresh token the old one stops working. When
-    // it sends none, the old one stays good.
-    refreshToken: answer.refreshToken ?? was?.refreshToken ?? "",
-    expiresAt: Date.now() + (answer.expiresIn ?? 3600) * 1000,
-    play,
-    device: was?.device,
-  };
-  await keep(tokens);
-  await handOver(tokens);
-}
-
+/** Signs the node in. It renews the access token by itself from here on. */
 async function handOver(tokens: Tokens): Promise<void> {
-  await fissa.signIn(tokens.accessToken, {
-    play: tokens.play,
-    ...(tokens.device === undefined ? {} : { device: tokens.device }),
-  });
+  await fissa.signIn(
+    {
+      clientId,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAtMs: tokens.expiresAt,
+    },
+    {
+      play: tokens.play,
+      ...(tokens.device === undefined ? {} : { device: tokens.device }),
+    },
+  );
   look();
-  later(Math.max(tokens.expiresAt - EARLY_MS - Date.now(), 10_000));
-}
-
-function later(wait: number): void {
-  clearTimeout(timer);
-  timer = setTimeout(() => void refresh(), wait);
 }
 
 /**
- * `fresh`: there is a new access token. `signed-out`: the member has to sign
- * in again. `later`: Spotify could not be reached, the sign-in is still good.
+ * Keeps the tokens the node has now. Spotify replaces the refresh token when
+ * it renews the access token, and the one this device kept is then dead.
  */
-type Refreshed = "fresh" | "signed-out" | "later";
-
-let refreshing: Promise<Refreshed> | undefined;
-
-/**
- * Trades the refresh token for a new access token. One at a time: Spotify
- * replaces the refresh token, so a second request with the old one would be
- * refused and look like a sign-out.
- */
-function refresh(): Promise<Refreshed> {
-  refreshing ??= trade().finally(() => {
-    refreshing = undefined;
-  });
-  return refreshing;
-}
-
-async function trade(): Promise<Refreshed> {
+async function keepNewest(): Promise<void> {
+  const keys = fissa.keys();
   const tokens = await kept();
   if (tokens === null) {
-    return "signed-out";
+    return;
   }
-  let answer: AuthSession.TokenResponse;
-  try {
-    answer = await AuthSession.refreshAsync(
-      { clientId, refreshToken: tokens.refreshToken },
-      discovery,
-    );
-  } catch (error) {
-    // The refresh token expired (Spotify's last 180 days), the member took
-    // the app's access away, or it was already replaced. Only a new sign-in
-    // helps, so the dead tokens go.
-    if (error instanceof AuthSession.TokenError && error.code === "invalid_grant") {
-      await forget();
-      return "signed-out";
+  if (keys === null) {
+    // The refresh token expired (Spotify's last 180 days), or the member
+    // took the app's access away. Only a new sign-in helps.
+    await forget();
+    return;
+  }
+  if (keys.refreshToken !== tokens.refreshToken || keys.accessToken !== tokens.accessToken) {
+    await keep({
+      ...tokens,
+      accessToken: keys.accessToken,
+      refreshToken: keys.refreshToken,
+      expiresAt: keys.expiresAtMs,
+    });
+  }
+}
+
+let turn = 0;
+let watching = false;
+
+/** Hears from the node when it renewed the tokens. */
+function watchTheNode(): void {
+  if (watching) {
+    return;
+  }
+  watching = true;
+  fissa.onGlance(({ signIn }) => {
+    if (signIn !== turn) {
+      turn = signIn;
+      // Secure storage failed. The next renewal keeps the tokens.
+      void keepNewest().catch(() => undefined);
     }
-    // Spotify could not be reached, or asks to wait. The refresh token is
-    // still good: keep it and try again, so a party does not lose its music
-    // to a moment without internet.
-    later(RETRY_MS);
-    return "later";
-  }
-  // Read again what the device keeps: the member may have chosen a speaker,
-  // or signed out, while Spotify answered.
-  const now = await kept();
-  if (now === null) {
-    return "signed-out";
-  }
-  await use(answer, now.play, now);
-  return "fresh";
+  });
 }
 
 async function forget(): Promise<void> {
-  clearTimeout(timer);
   await SecureStore.deleteItemAsync(TOKENS);
   await fissa.signOut();
   await dropFromSpotify();
@@ -216,18 +179,6 @@ export async function typedName(name: string): Promise<void> {
   }
 }
 
-// Timers do not run while the app is in the background, so the moment to
-// refresh can pass unnoticed. Look again when the app comes back.
-AppState.addEventListener("change", (state) => {
-  if (state === "active") {
-    void kept().then((tokens) => {
-      if (tokens !== null && tokens.expiresAt - EARLY_MS <= Date.now()) {
-        void refresh();
-      }
-    });
-  }
-});
-
 /**
  * Opens Spotify's sign-in page. Resolves to false when the member backs out.
  * `play` says whether this device may then play the party's music: yes for a
@@ -254,7 +205,15 @@ export async function signIn(play: boolean): Promise<boolean> {
     },
     discovery,
   );
-  await use(answer, play);
+  const tokens: Tokens = {
+    accessToken: answer.accessToken,
+    refreshToken: answer.refreshToken ?? "",
+    expiresAt: Date.now() + (answer.expiresIn ?? 3600) * 1000,
+    play,
+  };
+  await keep(tokens);
+  await handOver(tokens);
+  watchTheNode();
   await nameFromSpotify();
   return true;
 }
@@ -326,33 +285,40 @@ export async function playHere(): Promise<boolean> {
   if (tokens === null) {
     return signIn(true);
   }
-  await keep({ ...tokens, play: true });
-  switch (await refresh()) {
+  const playing = { ...tokens, play: true };
+  await keep(playing);
+  if (fissa.keys() === null) {
+    await handOver(playing);
+  } else {
+    await fissa.playOn(tokens.device);
+  }
+  switch (await fissa.renew()) {
     case "fresh":
+      look();
       return true;
-    case "signed-out":
+    case "signedOut":
       return signIn(true);
     case "later":
       // No answer from Spotify. The access token may still be good.
-      if (tokens.expiresAt > Date.now()) {
-        await handOver({ ...tokens, play: true });
-        return true;
-      }
-      return false;
+      look();
+      return tokens.expiresAt > Date.now();
   }
 }
 
 /**
  * Signs in again from the kept tokens. Resolves to false when there are
- * none, or when they could not be made to work now.
+ * none. An access token that expired is renewed by the node.
  */
 export async function restore(): Promise<boolean> {
+  watchTheNode();
+  if (fissa.keys() !== null) {
+    // The node ran on while JavaScript started anew.
+    await keepNewest();
+    return true;
+  }
   const tokens = await kept();
   if (tokens === null) {
     return false;
-  }
-  if (tokens.expiresAt - EARLY_MS <= Date.now()) {
-    return (await refresh()) === "fresh";
   }
   await handOver(tokens);
   return true;

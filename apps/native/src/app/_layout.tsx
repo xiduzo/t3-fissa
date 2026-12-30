@@ -12,9 +12,10 @@ import { Appearance, Platform } from "react-native";
 
 import { Asker } from "@/components/Asker";
 import { iconFont } from "@/lib/iconFont";
-import { startNode } from "@/lib/party";
+import { afterStart, startNode } from "@/lib/party";
 import { restore } from "@/lib/spotify";
 import { useColors, useWide } from "@/lib/theme";
+import { useLiveParty } from "@/live/useLiveParty";
 
 // Fissa is dark in every theme. The platform's own parts follow: the header's
 // buttons, menus, alerts, the keyboard.
@@ -30,11 +31,11 @@ export default function Layout() {
     Inter_700Bold,
     ...iconFont,
   });
+  useLiveParty();
   useEffect(() => {
     // The home screen shows why when the node cannot start.
-    void startNode()
-      .then(restore)
-      .catch(() => undefined);
+    afterStart(restore);
+    void startNode().catch(() => undefined);
   }, []);
 
   // Text would jump from the system font to Inter. If the fonts cannot be

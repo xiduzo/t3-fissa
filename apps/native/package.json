@@ -16,6 +16,7 @@
     "@expo/material-symbols": "^0.1.1",
     "@expo/ui": "~58.2.1",
     "expo": "~58.1.5",
+    "expo-asset": "~58.0.21",
     "expo-auth-session": "~58.0.21",
     "expo-camera": "~58.0.15",
     "expo-constants": "~58.0.16",
@@ -29,6 +30,7 @@
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.1.0",
+    "expo-widgets": "~58.0.35",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
@@ -42,5 +44,14 @@
     "@types/react": "~19.3.0",
     "expo-doctor": "^1.21.9",
     "typescript": "~6.0.3"
+  },
+  "expo": {
+    "autolinking": {
+      "android": {
+        "exclude": [
+          "expo-widgets"
+        ]
+      }
+    }
   }
 }

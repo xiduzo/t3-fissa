@@ -36,13 +36,19 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
 - [ADR-0002](../adr/0002-the-party-is-a-fold-over-member-logs.md): the party is a fold
   over signed member logs.
 - [ADR-0003](../adr/0003-the-app-talks-to-the-node-in-strings.md): the app talks to the
-  node in strings, and polls.
+  node in strings.
 - [ADR-0010](../adr/0010-a-links-bytes-cross-the-door-as-bytes.md): the bytes of a
   link between two phones cross the door as bytes.
 - [ADR-0011](../adr/0011-a-protocol-number-says-which-apps-can-be-at-one-party.md):
   a protocol number says which apps can be at one party.
 - [ADR-0012](../adr/0012-a-device-deletes-what-a-party-held.md): a device deletes
   what a party held, and waits for its own log when it comes back.
+- [ADR-0013](../adr/0013-rust-pushes-what-changed.md): Rust pushes what changed. The
+  app asks for nothing on a timer.
+- [ADR-0014](../adr/0014-an-away-player-hands-three-tracks-ahead.md): a player whose
+  phone may be stopped hands its speaker three tracks ahead.
+- [ADR-0015](../adr/0015-the-party-goes-on-in-the-background.md): the party goes on in
+  the background.
 
 ## Rules
 
@@ -51,6 +57,9 @@ Dependencies point down only. Decisions are recorded in `docs/adr`:
   the view and sends actions; it decides nothing about the party.
 - **`fissa-core` stays pure.** No I/O, no clock, no randomness: the caller passes
   the time in. It must keep building for `wasm32-unknown-unknown`.
+- **A rule that depends on the clock is named in `app/clock.rs`.** A view is pushed when
+  something changes. What changes by time alone changes silently unless its moment is
+  in that list.
 - **The fold must not care about order.** Any new operation needs a test that folds
   it in every arrival order.
 - **Bytes are the trust boundary.** A received entry goes through `wire::read`,
@@ -148,9 +157,9 @@ lost: change `app.json` and run it again. A new Swift file in the module needs
   180 days from the sign-in and a refresh does not extend it. `invalid_grant` on a
   refresh is the one answer that means "sign in again": the app then deletes its
   tokens. Anything else (no network, 429, 5xx, `invalid_client`) keeps them and
-  tries again. Spotify replaces the refresh token on a refresh, so refreshes run
-  one at a time and read the kept tokens when they start, never a copy from
-  earlier (`apps/native/src/lib/spotify.ts`).
+  tries again. Spotify replaces the refresh token on a refresh, so only the node
+  refreshes, one at a time (`fissa-node/src/app/sign_in.rs`), and the app stores
+  what the node then has (`apps/native/src/lib/spotify.ts`).
 - **Spotify's Developer Policy decides parts of the UI.** Cover art is shown whole,
   with corners of 4 (8 on a large screen), nothing on top of it and no blur: the
   `Cover` component takes no radius for that reason. Where covers and titles show,
@@ -201,16 +210,16 @@ lost: change `app.json` and run it again. A new Swift file in the module needs
 - **An iPhone announces little, and nothing in the background.** An app can
   announce a name and service UUIDs, in 28 bytes. With the app off the screen the
   UUIDs move to a place only another iPhone finds, and only when it looks for that
-  exact UUID. The tag is in the UUID, so nobody can. The radio therefore stops when
-  the app leaves the screen, and the app declares no background mode for Bluetooth.
+  exact UUID. The tag is in the UUID, so nobody can. A link that is open stays. A new
+  one in the background needs iOS 26 and a running Live Activity (ADR-0015).
 - **Android limits a search.** More than five starts in 30 seconds and the next ones
   find nothing, without an error. A search that runs for 30 minutes is turned into
   one that only listens along with other apps. `Radio.kt` starts its search once for
   a party and again every 15 minutes. Do not add a start per screen or per retry.
 - **A release build of Android renames classes.** `android.enableMinifyInReleaseBuilds`
-  is on. The Rust library finds `com.fissa.node.FissaNodeModule` and its five native
+  is on. The Rust library finds `com.fissa.node.FissaNodeModule` and its six native
   methods by name, so `modules/fissa-node/android/consumer-rules.pro` keeps them. A
-  sixth native method needs a line there.
+  seventh native method needs a line there.
 - **No Spotify content goes into an AI coding tool.** Spotify's Developer Terms
   (for existing apps from 7 January 2027) allow its documentation and API shapes
   there, and nothing else: no titles, covers, playlists or account data. Test with

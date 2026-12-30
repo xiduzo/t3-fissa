@@ -16,9 +16,13 @@
       },
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Fissa finds the other phones at the party on your Wi-Fi.",
-        "NSBluetoothAlwaysUsageDescription": "Fissa reaches the phones at the party that are not on your Wi-Fi.",
+        "NSBluetoothAlwaysUsageDescription": "Fissa reaches the other phones at the party over Bluetooth, also while your phone is locked.",
         "LSApplicationQueriesSchemes": [
           "spotify"
+        ],
+        "UIBackgroundModes": [
+          "bluetooth-central",
+          "bluetooth-peripheral"
         ],
         "NSBonjourServices": [
           "_fissa._udp",
@@ -57,6 +61,15 @@
           "cameraPermission": "Fissa uses the camera to scan a fissa's invite code.",
           "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "org.reactjs.native.example.fissa.live",
+          "groupIdentifier": "group.org.reactjs.native.example.fissa",
+          "frequentUpdates": false,
+          "widgets": []
         }
       ]
     ],

@@ -50,10 +50,10 @@ class RoomFinder(
     mine = null
   }
 
-  /** The app left the screen: an advert for a device that cannot answer is worse than none. */
+  /** The app left the screen and no party keeps it going: an advert for a device that cannot answer is worse than none. */
   fun pause() = onMain { close() }
 
-  /** The app is back: announce and look again. */
+  /** The app is back, or the service keeps it going: announce and look again. */
   fun resume() = onMain {
     if (mine != null && browse == null) open()
   }

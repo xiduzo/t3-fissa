@@ -19,4 +19,25 @@
 
   <!-- A phone without Bluetooth LE can still install the app: it syncs over Wi-Fi. -->
   <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
+  <!--
+    What keeps a party going off the screen (PartyService.kt). A service of
+    the type connectedDevice also needs one permission out of a list. The
+    Bluetooth ones count only once the owner gives them, and a party over
+    Wi-Fi has to go on without. CHANGE_NETWORK_STATE is on the list and asks
+    nothing; nothing here changes the network.
+  -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+  <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
+  <application>
+    <service
+      android:name=".PartyService"
+      android:exported="false"
+      android:foregroundServiceType="connectedDevice" />
+  </application>
 </manifest>

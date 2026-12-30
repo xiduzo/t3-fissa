@@ -23,6 +23,21 @@ public class FissaNodeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("FissaNode")
 
+    // What the node has to say, as `{ json }`: `view` while the app is on
+    // the screen, `glance` always. See Pump.swift.
+    Events("view", "glance")
+
+    OnCreate {
+      Pump.view.use(self)
+      Pump.glance.use(self)
+      Outside.shared.begin(finder: self.finder)
+    }
+
+    OnStartObserving("view") { Pump.view.listened(to: self) }
+    OnStopObserving("view") { Pump.view.ignored(by: self) }
+    OnStartObserving("glance") { Pump.glance.listened(to: self) }
+    OnStopObserving("glance") { Pump.glance.ignored(by: self) }
+
     Function("abiVersion") { () -> Int in
       Int(fissa_abi_version())
     }
@@ -38,6 +53,9 @@ public class FissaNodeModule: Module {
         // From here on the node runs, and may ask things of the radio.
         if op == "start" {
           Radio.shared.listen()
+          Outside.shared.started()
+          Pump.view.start()
+          Pump.glance.start { Outside.shared.heard($0) }
         }
         promise.resolve(answer)
       }
@@ -55,27 +73,28 @@ public class FissaNodeModule: Module {
     }
 
     OnAppEntersBackground {
-      self.finder.pause()
-      Radio.shared.pause()
+      Outside.shared.left()
     }
 
     OnAppEntersForeground {
-      self.finder.resume()
-      Radio.shared.resume()
+      Outside.shared.back()
     }
 
     // Also after the owner answered the question about Bluetooth: iOS
     // does not always say that the answer changed something.
     OnAppBecomesActive {
-      Radio.shared.resume()
+      Outside.shared.active()
+      Radio.shared.back()
     }
 
     OnDestroy {
+      Pump.view.ignored(by: self)
+      Pump.glance.ignored(by: self)
       self.finder.stop()
     }
   }
 
-  private static func answer(_ op: String, _ request: String?) -> String {
+  static func answer(_ op: String, _ request: String?) -> String {
     let raw: UnsafeMutablePointer<CChar>? = op.withCString { op in
       guard let request else { return fissa_call(op, nil) }
       return request.withCString { fissa_call(op, $0) }

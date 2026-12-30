@@ -4,7 +4,7 @@ import { href } from "../lib/paths";
 import { maker, name, repository } from "../lib/site";
 
 /** The day this text last changed. */
-const updated = new Date("2026-12-29");
+const updated = new Date("2026-12-30");
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
 ---
 
@@ -108,7 +108,8 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC
     <h2 id="phone">What the app asks of your phone</h2>
     <ul>
       <li><strong>The local network</strong>, to find the other phones on the Wi-Fi. An iPhone asks you once.</li>
-      <li><strong>Bluetooth</strong>, to reach the phones at the party that are not on your Wi-Fi.</li>
+      <li><strong>Bluetooth</strong>, to reach the other phones at the party, also while Fissa is in the background.</li>
+      <li><strong>Notifications</strong>, to show the fissa outside the app and to say when the music is about to stop. Your phone makes them itself.</li>
       <li>
         <strong>The camera</strong>, when you scan an invite's QR code. The picture is read on your phone and is not kept
         or sent.

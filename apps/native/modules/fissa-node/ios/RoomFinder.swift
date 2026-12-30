@@ -49,18 +49,19 @@ final class RoomFinder {
     }
   }
 
-  /// The app left the screen: iOS suspends its sockets, and an advert for a
-  /// device that cannot answer is worse than none.
+  /// iOS is about to stop the app: it suspends the app's sockets, and an
+  /// advert for a device that cannot answer is worse than none.
   func pause() {
     queue.async { self.close() }
   }
 
-  /// The app is back: announce and look again.
-  func resume() {
+  /// The app runs again: announce and look anew. Also when nothing was
+  /// closed, because a browser that iOS suspended stays silent.
+  func restart() {
     queue.async {
-      if self.mine != nil, self.browser == nil {
-        self.open()
-      }
+      guard self.mine != nil else { return }
+      self.close()
+      self.open()
     }
   }
 

@@ -27,7 +27,7 @@ function inSouthKorea(): boolean {
   }
 }
 
-const korea = inSouthKorea();
+export const korea = inSouthKorea();
 
 interface Props {
   /** Which mark to draw. Default: "19" in South Korea, "E" everywhere else. */

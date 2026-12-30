@@ -1,17 +1,24 @@
-// The party as the screens see it: start the node once, then poll its
-// version and fetch a new view when the number has moved.
+// The party as the screens see it: start the node once, then keep the newest
+// view that Rust pushes (ADR-0013).
 
 import { Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 import * as fissa from "fissa-node";
 import { useSyncExternalStore } from "react";
+import { AppState } from "react-native";
 
 import { meetTheMac } from "./emulator";
 
 const SECRET = "fissa.device-secret";
-const POLL_MS = 300;
 
 let starting: Promise<void> | undefined;
+let failed = false;
+let next: (() => Promise<unknown>) | undefined;
+
+/** What to do each time the node has started: at launch, or at a later try. */
+export function afterStart(work: () => Promise<unknown>): void {
+  next = work;
+}
 
 /** Starts the node as the member this device was on its last launch. */
 export function startNode(): Promise<void> {
@@ -21,13 +28,18 @@ export function startNode(): Promise<void> {
     const documents = decodeURIComponent(Paths.document.uri.replace(/^file:\/\//, ""));
     const dataDir = `${documents.replace(/\/$/, "")}/fissa`;
     const { secret } = await fissa.start(kept, dataDir);
-    if (secret !== kept) {
-      await SecureStore.setItemAsync(SECRET, secret);
-    }
+    // Written at every start: iOS can start the app while the phone is
+    // locked, and an item from before that was thought of cannot be read then.
+    await SecureStore.setItemAsync(SECRET, secret, {
+      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+    });
+    failed = false;
     look();
     meetTheMac();
+    void next?.().catch(() => undefined);
   })().catch((error: unknown) => {
     starting = undefined;
+    failed = true;
     throw error;
   });
   return starting;
@@ -35,37 +47,61 @@ export function startNode(): Promise<void> {
 
 let current: fissa.View | null = null;
 const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | undefined;
+let pushed: { remove(): void } | undefined;
 
-/** Fetches a new view if there is one. Call it after an action. */
-export function look(): void {
-  try {
-    if (current !== null && fissa.version() === current.version) {
-      return;
-    }
-    current = fissa.view();
-  } catch {
-    // The node has not started yet.
+/** Takes in a view, unless a newer one is here already. */
+function take(view: fissa.View): void {
+  if (current !== null && view.version <= current.version) {
     return;
   }
+  current = view;
   for (const listener of listeners) {
     listener();
+  }
+}
+
+/**
+ * Reads the view now, without waiting for it to be pushed: after an action,
+ * so that a member sees what they did at once.
+ */
+export function look(): void {
+  try {
+    take(fissa.view());
+  } catch {
+    // The node has not started yet.
   }
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
+    try {
+      pushed = fissa.onView(take);
+    } catch {
+      // A build without a node. `startNode` says so on the home screen.
+    }
     look();
-    timer = setInterval(look, POLL_MS);
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
-      clearInterval(timer);
+      pushed?.remove();
+      pushed = undefined;
     }
   };
 }
+
+// No view is pushed while the app is off the screen.
+AppState.addEventListener("change", (state) => {
+  if (state !== "active") {
+    return;
+  }
+  if (failed) {
+    void startNode().catch(() => undefined);
+  } else {
+    look();
+  }
+});
 
 /** The current view, or null until the node has started. */
 export function useParty(): fissa.View | null {

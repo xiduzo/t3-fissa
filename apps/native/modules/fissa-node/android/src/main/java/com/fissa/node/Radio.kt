@@ -111,7 +111,7 @@ internal class Radio private constructor(private val context: Context, private v
   /** What the node was last told about the radio. */
   private var told: Boolean? = null
 
-  /** The app is off the screen. */
+  /** The app is off the screen, and no service keeps it going. */
   private var paused = false
 
   /** The tag the node wants announced. */
@@ -173,7 +173,7 @@ internal class Radio private constructor(private val context: Context, private v
   }
 
   /**
-   * The app left the screen. A phone that sleeps answers nobody, and a
+   * The app left the screen and no party keeps it going. A phone that sleeps answers nobody, and a
    * connection that nobody reads is worse than none: the node is told the
    * radio is gone.
    */
@@ -182,7 +182,7 @@ internal class Radio private constructor(private val context: Context, private v
     settle()
   }
 
-  /** The app is back. */
+  /** The app is back, or the service keeps it going. */
   fun resume() = onWork {
     paused = false
     settle()

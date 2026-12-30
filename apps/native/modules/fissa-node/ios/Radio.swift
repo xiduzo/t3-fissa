@@ -49,10 +49,20 @@ final class Radio: NSObject {
   /// than the phone has threads for.
   private static let most = 8
 
-  /// How long the other phone may take no bytes before the connection is
-  /// given up. The node ends such a link after 30 seconds, but a thread
-  /// that waits in a write does not hear of it.
-  private static let stuckAfter: TimeInterval = 60
+  /// How many looks in a row, ten seconds apart, may find the same write
+  /// waiting before the connection is given up. The node ends such a link
+  /// after 30 seconds, but a thread that waits in a write does not hear of
+  /// it. Looks and not time: while iOS has the app stopped the clock runs
+  /// on and nothing is written, and that is not the other phone's doing.
+  private static let stuckAfter = 6
+
+  /// Whether iOS lets Bluetooth go on when the app is off the screen. Not
+  /// for an iPhone or iPad app on a Mac, whatever Info.plist says.
+  private static let goesOn: Bool = {
+    let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+    return modes.contains("bluetooth-central") && modes.contains("bluetooth-peripheral")
+      && !ProcessInfo.processInfo.isiOSAppOnMac
+  }()
 
   private static let log = Logger(subsystem: "com.fissa.node", category: "radio")
 
@@ -71,7 +81,7 @@ final class Radio: NSObject {
   /// What the node was last told about the radio.
   private var told: Bool?
   /// The app is off the screen.
-  private var paused = false
+  private var away = false
 
   /// The tag the node wants announced.
   private var tag: String?
@@ -120,19 +130,32 @@ final class Radio: NSObject {
     }
   }
 
-  /// The app left the screen. iOS stops it soon, and a connection that
-  /// nobody reads is worse than none: the node is told the radio is gone.
-  func pause() {
+  /// The app left the screen. The links stay: iOS wakes the app when
+  /// something arrives on one. Announcing and looking are left as they are
+  /// too, and iOS makes of them what it allows. From iOS 26, with a Live
+  /// Activity on the screen, that is everything. Before it a search for all
+  /// services finds nothing, and the tag is only seen by a phone that
+  /// searches for exactly that one. So no new phone is found, and nobody
+  /// is told of an error. `back` starts both again.
+  ///
+  /// Where iOS stops Bluetooth with the app, a connection that nobody reads
+  /// is worse than none: the node is told the radio is gone.
+  func leave() {
     queue.async {
-      self.paused = true
+      self.away = true
       self.settle()
     }
   }
 
-  /// The app is back.
-  func resume() {
+  /// The app is back. Safe to call when it never left.
+  func back() {
     queue.async {
-      self.paused = false
+      let was = self.away
+      self.away = false
+      if was, Self.goesOn {
+        self.announced = nil
+        self.lookAgain()
+      }
       self.settle()
     }
   }
@@ -199,7 +222,7 @@ final class Radio: NSObject {
   /// Whether the radio can be used. Nil while the phone has not said.
   /// Before the node first asked, it is whether the owner can be asked.
   private var usable: Bool? {
-    if paused { return false }
+    if away, !Self.goesOn { return false }
     guard let central, let peripheral else { return Self.mayAsk }
     // While the owner reads the question, iOS already says "not allowed".
     let asking = CBManager.authorization == .notDetermined
@@ -216,9 +239,11 @@ final class Radio: NSObject {
     return known ? true : nil
   }
 
-  /// Makes the two managers. This is where iOS asks the owner.
+  /// Makes the two managers. This is where iOS asks the owner, who has to
+  /// be looking then.
   private func wake() {
-    guard central == nil, !paused, Self.mayAsk else { return }
+    guard central == nil, Self.mayAsk, !away || CBManager.authorization == .allowedAlways
+    else { return }
     central = CBCentralManager(
       delegate: self, queue: queue, options: [CBCentralManagerOptionShowPowerAlertKey: false])
     peripheral = CBPeripheralManager(
@@ -311,8 +336,8 @@ final class Radio: NSObject {
   // MARK: Looking
 
   private func look(on central: CBCentralManager) {
-    // Every service: iOS cannot search for a UUID by how it starts. The
-    // app is on the screen whenever this runs, where that is allowed.
+    // Every service: iOS cannot search for a UUID by how it starts. Off the
+    // screen this may find nothing. See `leave`.
     central.scanForPeripherals(withServices: nil, options: nil)
   }
 
@@ -383,7 +408,7 @@ final class Radio: NSObject {
     if watch == nil {
       let watch = DispatchSource.makeTimerSource(queue: queue)
       watch.schedule(deadline: .now() + 10, repeating: 10)
-      watch.setEventHandler { [weak self] in self?.check(at: Date()) }
+      watch.setEventHandler { [weak self] in self?.check() }
       watch.resume()
       self.watch = watch
     }
@@ -417,14 +442,14 @@ final class Radio: NSObject {
 
   /// Every ten seconds while a connection is open: says what each carried,
   /// and gives up one whose other end takes nothing.
-  private func check(at now: Date) {
+  private func check() {
     for connection in open.values {
       if let (heard, said) = connection.carriedMore() {
         Self.log.info(
           "link \(connection.link, privacy: .public): \(heard, privacy: .public) bytes in, \(said, privacy: .public) out"
         )
       }
-      if connection.isStuck(at: now, after: Self.stuckAfter) {
+      if connection.isStuck(after: Self.stuckAfter) {
         Self.log.info("link \(connection.link, privacy: .public) takes no bytes")
         connection.close()
         if let phone = connection.dialed, let central, central.state == .poweredOn {
@@ -676,7 +701,9 @@ private final class Connection: NSObject, StreamDelegate {
   private let lock = NSLock()
   private var closed = false
   private var loop: CFRunLoop?
-  private var writingSince: Date?
+  private var writing = false
+  /// How often in a row `isStuck` found the same write waiting.
+  private var waits = 0
   private var heard = 0
   private var said = 0
   private var shown = (0, 0)
@@ -730,12 +757,14 @@ private final class Connection: NSObject, StreamDelegate {
     return shown
   }
 
-  /// Whether a write has waited longer than `limit`.
-  func isStuck(at now: Date, after limit: TimeInterval) -> Bool {
+  /// Whether this many looks in a row found the same write waiting. Every
+  /// call is a look.
+  func isStuck(after looks: Int) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    guard let writingSince else { return false }
-    return now.timeIntervalSince(writingSince) > limit
+    guard writing else { return false }
+    waits += 1
+    return waits > looks
   }
 
   private var isClosed: Bool {
@@ -815,7 +844,10 @@ private final class Connection: NSObject, StreamDelegate {
       }
       if count < 0 { break }  // The node ended the link.
       if count == 0 { continue }
-      note { $0.writingSince = Date() }
+      note {
+        $0.writing = true
+        $0.waits = 0
+      }
       var sent = 0
       while sent < count {
         if isClosed { break sending }
@@ -837,7 +869,7 @@ private final class Connection: NSObject, StreamDelegate {
         sent += wrote
       }
       note {
-        $0.writingSince = nil
+        $0.writing = false
         $0.said += count
       }
     }
