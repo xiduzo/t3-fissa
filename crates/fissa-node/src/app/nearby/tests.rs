@@ -397,10 +397,10 @@ fn a_beacon_always_fits_in_one_message() {
     ));
 }
 
-async fn lobby() -> (Node, Lobby, Arc<AtomicU64>) {
+async fn lobby() -> (Node, Lobby, Pulse) {
     let (node, _) = device().await;
-    let changed = Arc::<AtomicU64>::default();
-    let lobby = Lobby::start(&node, &[9; 32], NEVER_FORGETS, Arc::clone(&changed))
+    let changed = Pulse::default();
+    let lobby = Lobby::start(&node, &[9; 32], NEVER_FORGETS, changed.clone())
         .await
         .expect("the lobby opens");
     (node, lobby, changed)
@@ -417,7 +417,7 @@ async fn what_is_not_a_beacon_is_not_heard() {
         .hear(&here(said("fissa1-not-an-invite".to_owned())));
 
     assert_eq!(lobby.list(None), []);
-    assert_eq!(changed.load(Ordering::Relaxed), 0);
+    assert_eq!(changed.count(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -474,20 +474,16 @@ async fn the_list_has_a_fixed_size_and_the_fullest_party_comes_first() {
     assert_eq!(list[0].people, 32, "the fullest of the ones that fit");
     assert_eq!(lobby.list(Some(&invite(32))).len(), MOST_PARTIES - 1);
 
-    let before = changed.load(Ordering::Relaxed);
+    let before = changed.count();
     lobby.shared.hear(&here(Said {
         people: 32,
         ..said(invite(32))
     }));
-    assert_eq!(
-        changed.load(Ordering::Relaxed),
-        before,
-        "the same beacon again is no news"
-    );
+    assert_eq!(changed.count(), before, "the same beacon again is no news");
     let over = Beacon::over(&invite(32)).bytes().expect("it is sent");
     lobby.shared.hear(&over);
     assert_eq!(lobby.list(None).len(), MOST_PARTIES - 1);
-    assert!(changed.load(Ordering::Relaxed) > before);
+    assert!(changed.count() > before);
 }
 
 /// The starter of a party went home and the party goes on. The invite names

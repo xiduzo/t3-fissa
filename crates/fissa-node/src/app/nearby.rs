@@ -37,7 +37,6 @@
 //!   party still comes from whoever has it, and everything in it is signed.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -47,10 +46,12 @@ use p2panda_core::{Hash, Topic, VerifyingKey};
 use p2panda_net::gossip::{GossipHandle, DEFAULT_MAX_MESSAGE_SIZE};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use super::{App, AppError, Invite, Nearby, NearbyTrack, Protocol};
 use crate::node::{self, Fissa, Node};
+use crate::pulse::Pulse;
 
 /// How many parties a device keeps. More than one room holds, and small
 /// enough that made-up beacons cannot grow it.
@@ -183,8 +184,10 @@ struct Shared {
     handle: GossipHandle,
     /// The newest beacon of each party, by invite.
     heard: Mutex<BTreeMap<String, Heard>>,
-    /// Moves when the list a screen shows may have changed.
-    changed: Arc<AtomicU64>,
+    /// The list is no longer empty: there is something to forget later.
+    first: Notify,
+    /// Beats when the list a screen shows may have changed.
+    pulse: Pulse,
 }
 
 impl Shared {
@@ -218,6 +221,9 @@ impl Shared {
                     }
                 }
                 let at = Instant::now();
+                if heard.is_empty() {
+                    self.first.notify_one();
+                }
                 heard.insert(nearby.invite.clone(), Heard { nearby, from, at });
                 news
             }
@@ -225,8 +231,14 @@ impl Shared {
         };
         drop(heard);
         if changed {
-            self.changed.fetch_add(1, Ordering::Relaxed);
+            self.pulse.beat();
         }
+    }
+
+    /// When the party that was quiet for longest is forgotten.
+    fn next_to_go(&self) -> Option<Instant> {
+        let oldest = self.heard().values().map(|known| known.at).min();
+        oldest.map(|at| at + self.timing.forget_after)
     }
 
     /// Forgets the parties that went quiet.
@@ -237,7 +249,7 @@ impl Shared {
         let forgot = heard.len() != before;
         drop(heard);
         if forgot {
-            self.changed.fetch_add(1, Ordering::Relaxed);
+            self.pulse.beat();
         }
     }
 
@@ -311,7 +323,6 @@ fn fitted(said: Said) -> Said {
 
 /// What a member says about their party.
 fn beacon_of(party: &Party, invite: &str, now: u64) -> Said {
-    let playing = party.now_playing().filter(|_| !party.idle(now));
     fitted(Said {
         invite: invite.to_owned(),
         name: party.rules.name.clone(),
@@ -320,8 +331,8 @@ fn beacon_of(party: &Party, invite: &str, now: u64) -> Said {
             .map(|host| host.name.clone())
             .unwrap_or_default(),
         people: here(party),
-        now_playing: playing.and_then(|play| {
-            let info = party.info(&play.track)?;
+        now_playing: party.on_air(now).and_then(|heard| {
+            let info = party.info(&heard.track)?;
             Some(NearbyTrack {
                 name: info.name.clone(),
                 artists: info.artists.clone(),
@@ -355,12 +366,12 @@ impl Drop for Lobby {
 }
 
 impl Lobby {
-    /// Starts listening. `changed` moves whenever the list changes.
+    /// Starts listening. `pulse` beats whenever the list changes.
     pub(super) async fn start(
         node: &Node,
         network_id: &[u8; 32],
         timing: Timing,
-        changed: Arc<AtomicU64>,
+        pulse: Pulse,
     ) -> Result<Self, node::Error> {
         let topic = topic(network_id);
         let handle = node.gossip(topic).await?;
@@ -369,7 +380,8 @@ impl Lobby {
             timing,
             handle,
             heard: Mutex::default(),
-            changed,
+            first: Notify::new(),
+            pulse,
         });
 
         let listener = tokio::spawn({
@@ -387,11 +399,16 @@ impl Lobby {
         let sweeper = tokio::spawn({
             let shared = Arc::clone(&shared);
             async move {
-                let often = (timing.forget_after / 4).max(Duration::from_millis(1));
-                let mut tick = tokio::time::interval(often);
                 loop {
-                    tick.tick().await;
-                    shared.sweep();
+                    // A party that is heard later is also forgotten later,
+                    // so nothing cuts this sleep short.
+                    match shared.next_to_go() {
+                        Some(at) => {
+                            tokio::time::sleep_until(at.into()).await;
+                            shared.sweep();
+                        }
+                        None => shared.first.notified().await,
+                    }
                 }
             }
         });

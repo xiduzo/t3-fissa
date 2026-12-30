@@ -9,7 +9,7 @@
 //! A phone in a party announces a tag: eight bytes that name the party and
 //! four that name the member, both hashes, so that neither reads back to
 //! the invite or the key. A phone that sees the tag of its own party asks
-//! for a connection, unless it reaches that member already. On the
+//! for a connection, unless it has a link to that member already. On the
 //! connection the two run a link (see [`crate::link`]), and from there on
 //! the link itself decides whether it stays.
 //!
@@ -60,8 +60,7 @@ pub enum RadioEvent {
     /// node starts, unless it knows better by then. It has not touched the
     /// radio at that point: the phone asks its owner for Bluetooth when the
     /// node first asks for the radio, and not at launch. When the radio
-    /// then is off, refused or not there, `false` follows. `false` also
-    /// comes when the app leaves the screen, and `true` when it is back.
+    /// then is off, refused or not there, `false` follows.
     State { on: bool },
     /// Another phone announces this tag. `device` is whatever the phone's
     /// system calls the other phone: the node only hands it back.
@@ -138,8 +137,8 @@ const fn rest(why: Why) -> Duration {
     match why {
         // The connection broke. The phone may still be in the room.
         Why::Closed | Why::Stalled | Why::Slow | Why::Other => Duration::from_secs(5),
-        // There is another way to the member, or the phone has no room.
-        Why::Duplicate | Why::OnNetwork | Why::Full | Why::Broken => Duration::from_secs(60),
+        // There is another link to the member, or the phone has no room.
+        Why::Duplicate | Why::Full | Why::Broken => Duration::from_secs(60),
         // Asking again changes nothing.
         Why::Version | Why::OtherParty | Why::Proof | Why::Removed => Duration::from_secs(600),
     }
@@ -299,7 +298,7 @@ impl Radio {
     }
 
     /// Asks for a connection to a phone that announces the party, unless
-    /// the member it names is reached already.
+    /// there is a link to the member it names already.
     pub(super) fn seen(&self, fissa: &Fissa, device: &str, tag: &str) {
         if device.len() > DEVICE_LENGTH {
             return;
@@ -315,15 +314,8 @@ impl Radio {
             return;
         }
         let named = |key: &VerifyingKey| member_tag(&party, key) == member;
-        if fissa.linked().iter().any(named) {
-            return;
-        }
-        let on_network = fissa
-            .party()
-            .members
-            .iter()
-            .any(|known| named(&known.key) && fissa.on_network(&known.key));
-        if on_network || state.open.values().any(|open| open.device == device) {
+        if fissa.linked().iter().any(named) || state.open.values().any(|open| open.device == device)
+        {
             return;
         }
         let open = state.open.len();

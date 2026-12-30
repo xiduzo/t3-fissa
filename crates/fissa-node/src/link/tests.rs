@@ -964,40 +964,65 @@ async fn a_device_keeps_no_more_links_than_its_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_link_to_a_member_the_network_reaches_is_ended_and_the_network_carries_on() {
-    let soon = Limits {
-        on_network_for: Duration::from_millis(300),
-        ..Limits::default()
-    };
-    let (host_node, host_address) = device_at(soon).await;
-    let (guest_node, _) = device_at(soon).await;
+async fn a_link_stays_when_the_network_reaches_the_same_member() {
+    let (host_node, host_address) = device_at(Limits::default()).await;
+    let (guest_node, _) = device_at(Limits::default()).await;
     let topic = Topic::from([46; 32]);
     let owner = host_node.id();
     let at_host = host_node.join(topic, owner).await.expect("it joins");
     let at_guest = guest_node.join(topic, owner).await.expect("it joins");
-    // The guest learns where the host is, as from a beacon. Nothing says
-    // that the host has the party: the link does.
     guest_node
         .know(host_node.id(), [host_address])
         .await
         .expect("the address is taken");
-    assert!(!at_guest.on_network(&host_node.id()));
+    guest_node
+        .expect_in(host_node.id(), topic)
+        .await
+        .expect("the host has the party");
+    at_host.act(add("by network")).await.expect("the host adds");
+    eventually(&at_guest, "the network brings the party", |party| {
+        party.queue.len() == 1
+    })
+    .await;
 
     let mut linked = link(&at_guest, &at_host);
+    linked.up(&guest_node, &host_node).await;
+    at_host.act(add("by both")).await.expect("the host adds");
 
-    let (at_the_guest, at_the_host) = linked.over().await;
-    assert_eq!(
-        (at_the_guest.why, at_the_host.why),
-        (Why::OnNetwork, Why::OnNetwork)
-    );
-    at_host.act(add("song")).await.expect("the host adds");
-    eventually(
-        &at_guest,
-        "the guest hears the host without a link",
-        |party| party.queue.len() == 1,
-    )
-    .await;
-    assert_eq!(at_guest.linked().len(), 0);
+    let seen = catches_up(&at_guest, &at_host, "an entry that comes twice counts once").await;
+    assert_eq!(seen.queue.len(), 2);
+    assert!(linked.is_up(), "a locked phone is woken over the link");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_with_nothing_to_say_still_speaks_in_both_directions() {
+    let often = Limits {
+        speaks_every: Duration::from_millis(20),
+        ..Limits::default()
+    };
+    let (host_node, at_host, topic) = host_with(48, often).await;
+    let (guest_node, _) = device_at(often).await;
+    let at_guest = guest_node
+        .join(topic, host_node.id())
+        .await
+        .expect("it joins");
+    let (to_host, to_guest) = (Arc::default(), Arc::default());
+
+    let mut linked = link_through(&at_guest, &at_host, noting(&to_host), noting(&to_guest));
+    linked.up(&guest_node, &host_node).await;
+
+    let spoke = |kinds: &Arc<Mutex<Vec<u8>>>| {
+        let kinds = kinds.lock().unwrap_or_else(PoisonError::into_inner);
+        let signs = kinds.iter().filter(|kind| **kind == frame::HERE);
+        signs.take(5).count() == 5
+    };
+    let spoken = async {
+        while !spoke(&to_host) || !spoke(&to_guest) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(PATIENCE, spoken).await.expect("both sides speak");
+    assert!(linked.is_up());
 }
 
 #[tokio::test(flavor = "multi_thread")]

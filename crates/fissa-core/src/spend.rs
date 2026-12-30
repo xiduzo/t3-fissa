@@ -21,8 +21,8 @@
 //!   the player's answer. Only for the three members with the most points.
 //!   The host can still skip it.
 //!
-//! Nothing can be bought for a track the player lined up: it plays next as
-//! it is, so the points would buy nothing.
+//! Nothing can be bought for a track the player lined up: its place is
+//! fixed, so the points would buy nothing.
 //!
 //! Nothing is refunded: a boost on a track that is then taken back is spent.
 //!
@@ -98,7 +98,7 @@ pub enum Refusal {
     AlreadyCalled,
     /// Nothing plays, or what plays has too little left to hold a duel.
     TooLate,
-    /// The player lined the track up: it plays next as it is.
+    /// The player lined the track up: its place is fixed.
     LinedUp,
 }
 
@@ -164,7 +164,7 @@ impl Party {
             if queued.added_by != *member {
                 return Err(Refusal::NotYours);
             }
-            // It plays next whatever is bought for it.
+            // Its place is fixed whatever is bought for it.
             if queued.lined_up {
                 return Err(Refusal::LinedUp);
             }

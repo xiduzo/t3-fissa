@@ -360,14 +360,7 @@ pub(super) fn inside(
             .player
             .as_ref()
             .is_some_and(|player| player.member == *me),
-        now_playing: party.now_playing().map(|play| Playing {
-            track: Shown::of(party, &play.track),
-            started_at_ms: play.started_at / 1_000,
-            duration_ms: play.duration_ms,
-            skipped: play.skipped,
-            added_by_name: play.added_by.as_ref().map(name_of).unwrap_or_default(),
-            added_by_me: play.added_by == Some(*me),
-        }),
+        now_playing: playing(party, me, now),
         queue,
         ending: party.ending.map(|closing| match closing.how {
             Ending::LastTrack => EndingView::LastTrack,
@@ -401,16 +394,46 @@ pub(super) fn name_of(party: &Party, key: &VerifyingKey) -> String {
         .unwrap_or_default()
 }
 
+/// What is heard now, or else the last play, which is over.
+fn playing(party: &Party, me: &VerifyingKey, now: u64) -> Option<Playing> {
+    let shown =
+        |track, started_at: u64, duration_ms, skipped, added_by: Option<VerifyingKey>| Playing {
+            track: Shown::of(party, track),
+            started_at_ms: started_at / 1_000,
+            duration_ms,
+            skipped,
+            added_by_name: added_by
+                .as_ref()
+                .map(|by| name_of(party, by))
+                .unwrap_or_default(),
+            added_by_me: added_by == Some(*me),
+        };
+    if let Some(heard) = party.on_air(now) {
+        return Some(shown(
+            &heard.track,
+            heard.started_at,
+            heard.duration_ms,
+            false,
+            heard.added_by,
+        ));
+    }
+    party.now_playing().map(|play| {
+        shown(
+            &play.track,
+            play.started_at,
+            play.duration_ms,
+            play.skipped,
+            play.added_by,
+        )
+    })
+}
+
 /// The queue, with when each track starts if nothing changes: after what
 /// plays now and everything ahead of it.
 fn queue(party: &Party, me: &VerifyingKey, now: u64) -> Vec<Waiting> {
-    let mut starts_at = party
-        .now_playing()
-        .filter(|play| !play.skipped)
-        .map_or(now, |play| play.ends_at().max(now));
+    let mut starts_at = party.on_air(now).map_or(now, |heard| heard.ends_at());
     party
-        .queue
-        .iter()
+        .still_waiting(now)
         .map(|queued| {
             let track = Shown::of(party, &queued.track);
             let starts_at_ms = starts_at / 1_000;

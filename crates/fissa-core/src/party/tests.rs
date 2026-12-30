@@ -819,43 +819,232 @@ fn a_lined_up_track_plays_next_whatever_the_votes_say_later() {
     assert_eq!(order(&party), ["a", "b"], "b has the higher score");
     assert_eq!((party.queue[0].score, party.queue[1].score), (0, 2));
     assert!(party.queue[0].lined_up && !party.queue[1].lined_up);
-    let next = party.lined_up.expect("a track is lined up");
+    let next = party.lined_up[0].clone();
     assert_eq!((next.id, next.track), (lined.id, track("a")));
     assert_eq!((next.term, next.duration_ms), (1, 180_000));
     assert!(next.stands);
 }
 
-#[test]
-fn only_the_first_line_up_after_a_play_counts() {
-    let (mila, noor) = (Member::new(), Member::new());
-    let mut ops = a_and_b_wait(&mila, &noor);
-    ops.extend([mila.lined_up("a", 1), mila.lined_up("b", 1)]);
-
-    let party = Party::fold(&mila.key, &ops);
-
-    assert_eq!(order(&party), ["a", "b"]);
-    assert_eq!(
-        party.lined_up.map(|next| next.track),
-        Some(track("a")),
-        "the speaker has it in its queue, and it cannot be taken out"
-    );
+/// The tracks the speaker holds, first to last.
+fn held(party: &Party) -> Vec<&str> {
+    let held = party.lined_up.iter();
+    held.map(|next| next.track.0.as_str()).collect()
 }
 
 #[test]
-fn a_line_up_lasts_until_the_next_track_starts() {
+fn tracks_play_in_the_order_they_were_lined_up() {
+    let (mila, noor, ayo) = (Member::new(), Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.extend([noor.add("c"), noor.add("d")]);
+    ops.extend(["b", "a", "c"].map(|id| mila.lined_up(id, 1)));
+    ops.extend([ayo.up("d"), ayo.up("c")]);
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(held(&party), ["b", "a", "c"]);
+    assert_eq!(order(&party), ["b", "a", "c", "d"], "whatever the scores");
+    let fixed: Vec<bool> = party.queue.iter().map(|queued| queued.lined_up).collect();
+    assert_eq!(fixed, [true, true, true, false]);
+}
+
+#[test]
+fn a_track_the_speaker_holds_is_not_lined_up_again() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    let first = mila.lined_up("a", 1);
+    ops.extend([first.clone(), mila.lined_up("b", 1), mila.lined_up("a", 1)]);
+
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(held(&party), ["a", "b"]);
+    assert_eq!(party.lined_up[0].id, first.id);
+}
+
+#[test]
+fn a_line_up_lasts_until_its_track_starts() {
     let (mila, noor) = (Member::new(), Member::new());
     let mut ops = a_and_b_wait(&mila, &noor);
     ops.extend([mila.lined_up("a", 1), mila.started("a", 1)]);
 
     let party = Party::fold(&mila.key, &ops);
 
-    assert_eq!(party.lined_up, None);
+    assert_eq!(party.lined_up, []);
     assert_eq!(order(&party), ["b"]);
     assert!(!party.queue[0].lined_up);
 
     ops.push(mila.lined_up("b", 1));
+    assert_eq!(held(&Party::fold(&mila.key, &ops)), ["b"]);
+}
+
+#[test]
+fn a_play_takes_off_what_the_speaker_went_through_and_leaves_the_rest() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.push(noor.add("c"));
+    ops.extend(["a", "b", "c"].map(|id| mila.lined_up(id, 1)));
+    let after = |play: Op| {
+        let ops = [ops.as_slice(), &[play]].concat();
+        Party::fold(&mila.key, &ops)
+    };
+
+    assert_eq!(held(&after(mila.started("a", 1))), ["b", "c"]);
+    assert_eq!(held(&after(mila.started("b", 1))), ["c"]);
+    assert_eq!(
+        after(mila.started("other", 1)).lined_up,
+        [],
+        "started by hand at the end of the speaker's queue"
+    );
+    assert_eq!(
+        after(noor.started("a", 1)).lined_up.len(),
+        3,
+        "noor is not the player"
+    );
+}
+
+#[test]
+fn a_new_player_lines_up_behind_nothing() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.extend([mila.lined_up("a", 1), noor.claim(2)]);
+    ops.extend([noor.started("b", 2), noor.lined_up("a", 2)]);
+
     let party = Party::fold(&mila.key, &ops);
-    assert_eq!(party.lined_up.map(|next| next.track), Some(track("b")));
+
+    assert_eq!(held(&party), ["a"]);
+    assert_eq!(party.lined_up[0].term, 2);
+}
+
+#[test]
+fn the_music_goes_on_until_the_speaker_is_through_all_it_holds() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let play = mila.op_at(
+        MINUTE,
+        Action::TrackStarted {
+            track: track("song"),
+            term: 1,
+            duration_ms: 180_000,
+            progress_ms: 0,
+        },
+    );
+    let mut ops = vec![mila.claim(1), noor.add("a"), noor.add("b")];
+    let until = |ops: &[Op], now| Party::fold(&mila.key, ops).music_until(now);
+    assert_eq!(until(&ops, MINUTE), None, "nothing plays");
+
+    ops.push(play.clone());
+    assert_eq!(until(&ops, 2 * MINUTE), Some(4 * MINUTE));
+    assert_eq!(until(&ops, 4 * MINUTE), None, "it is over");
+    let skipped = [ops.as_slice(), &[mila.skip(&play)]].concat();
+    assert_eq!(until(&skipped, 2 * MINUTE), None);
+
+    ops.extend([mila.lined_up("a", 1), mila.lined_up("b", 1)]);
+    assert_eq!(until(&ops, 2 * MINUTE), Some(10 * MINUTE));
+    assert_eq!(
+        until(&ops, 9 * MINUTE),
+        Some(10 * MINUTE),
+        "the player sleeps and wrote nothing down"
+    );
+    assert_eq!(until(&ops, 10 * MINUTE), None);
+    let skipped = [ops.as_slice(), &[mila.skip(&play)]].concat();
+    assert_eq!(
+        until(&skipped, 2 * MINUTE),
+        Some(10 * MINUTE),
+        "the player has to be awake to obey a skip"
+    );
+    let end = HostAction::End {
+        how: Some(Ending::Now),
+    };
+    ops.push(mila.host(0, end));
+    assert_eq!(until(&ops, 2 * MINUTE), None);
+}
+
+#[test]
+fn spots_change_by_the_clock_when_an_add_or_a_bought_spot_is_an_hour_old() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let add = |id: &str, at: u64| {
+        noor.op_at(
+            at,
+            Action::AddTrack {
+                track: track(id),
+                round: 0,
+                info: crate::testing::info(id),
+            },
+        )
+    };
+    let bought = noor.op_at(
+        20 * MINUTE,
+        Action::Spend {
+            buys: Purchase::ExtraSpot,
+        },
+    );
+    let mut ops = vec![
+        mila.claim(1),
+        add("a", 10 * MINUTE),
+        add("b", 30 * MINUTE),
+        bought.clone(),
+        mila.settle(&bought, 1, true),
+    ];
+    let party = Party::fold(&mila.key, &ops);
+
+    assert_eq!(party.spots_change_at(&mila.key, 0), None);
+    let mut now = 31 * MINUTE;
+    let mut seen = Vec::new();
+    while let Some(at) = party.spots_change_at(&noor.key, now) {
+        assert_eq!(
+            party.spots(&noor.key, at - 1),
+            party.spots(&noor.key, now),
+            "nothing changes before it"
+        );
+        assert_ne!(party.spots(&noor.key, at), party.spots(&noor.key, at - 1));
+        seen.push(at);
+        now = at;
+    }
+    assert_eq!(seen, [70 * MINUTE, 80 * MINUTE, 90 * MINUTE]);
+
+    let no_limit = HostAction::SetRules(Rules {
+        spots_per_hour: 0,
+        ..Rules::default()
+    });
+    ops.push(mila.host(0, no_limit));
+    let party = Party::fold(&mila.key, &ops);
+    assert_eq!(
+        party.spots_change_at(&noor.key, 70 * MINUTE),
+        Some(90 * MINUTE),
+        "a bought spot raises nothing without a limit"
+    );
+}
+
+#[test]
+fn what_the_speaker_holds_is_heard_while_nobody_writes_it_down() {
+    let (mila, noor) = (Member::new(), Member::new());
+    let mut ops = a_and_b_wait(&mila, &noor);
+    ops.extend([noor.add("c"), mila.lined_up("a", 1), mila.lined_up("b", 1)]);
+    let party = Party::fold(&mila.key, &ops);
+    let ends = party.now_playing().expect("a play").ends_at();
+    let length = 180_000_000;
+    let at = |now| {
+        let waiting = party.still_waiting(now).map(|queued| queued.track.clone());
+        let heard = party
+            .on_air(now)
+            .map(|heard| (heard.track, heard.started_at));
+        (heard, waiting.collect::<Vec<_>>())
+    };
+
+    let (heard, waiting) = at(ends - 1);
+    assert_eq!(heard.expect("music").0, track("song"));
+    assert_eq!(waiting, ["a", "b", "c"].map(track));
+    assert_eq!(
+        at(ends),
+        (Some((track("a"), ends)), vec![track("b"), track("c")])
+    );
+    assert_eq!(
+        at(ends + length),
+        (Some((track("b"), ends + length)), vec![track("c")])
+    );
+    assert_eq!(
+        at(ends + 2 * length),
+        (None, ["a", "b", "c"].map(track).to_vec()),
+        "nobody knows that they played: a new player starts them"
+    );
 }
 
 #[test]
@@ -865,7 +1054,7 @@ fn nothing_is_lined_up_before_the_first_track_plays() {
 
     let party = Party::fold(&mila.key, &ops);
 
-    assert_eq!(party.lined_up, None, "there is nothing for it to follow");
+    assert_eq!(party.lined_up, [], "there is nothing for it to follow");
 }
 
 #[test]
@@ -875,7 +1064,7 @@ fn only_the_player_lines_a_track_up() {
     ops.push(noor.lined_up("b", 1));
     assert_eq!(
         Party::fold(&mila.key, &ops).lined_up,
-        None,
+        [],
         "noor does not hold term 1"
     );
 
@@ -883,7 +1072,8 @@ fn only_the_player_lines_a_track_up() {
     let party = Party::fold(&mila.key, &ops);
 
     assert_eq!(
-        party.lined_up, None,
+        party.lined_up,
+        [],
         "a new player has another speaker, with nothing in its queue"
     );
     assert!(!party.queue[0].lined_up);
@@ -917,7 +1107,7 @@ fn a_lined_up_track_that_left_the_queue_no_longer_stands() {
         let party = Party::fold(&mila.key, &ops);
 
         assert_eq!(order(&party), ["b"], "{:?}", out.action);
-        let next = party.lined_up.expect("the speaker still has it");
+        let next = &party.lined_up[0];
         assert_eq!(next.track, track("a"));
         assert!(!next.stands, "{:?}", out.action);
         assert!(!party.queue[0].lined_up);
@@ -976,6 +1166,11 @@ fn a_party_that_winds_down_is_not_over_before_its_lined_up_track() {
         "the speaker moves on to it by itself"
     );
 
+    assert!(
+        Party::fold(&mila.key, &ops).over(7 * MINUTE),
+        "nobody came back to write it down"
+    );
+
     ops.push(started("a", 3 * MINUTE));
     let party = Party::fold(&mila.key, &ops);
     assert!(!party.over(4 * MINUTE));
@@ -995,22 +1190,19 @@ fn every_arrival_order_gives_the_same_party_with_a_line_up() {
         noor.add("b"),
         ayo.add("c"),
         mila.started("song", 1),
-        mila.lined_up("a", 1),
         mila.lined_up("b", 1),
-        ayo.up("b"),
+        mila.lined_up("a", 1),
+        mila.started("b", 1),
         cut.clone(),
         mila.settle(&cut, 1, true),
     ];
     let expected = Party::fold(&mila.key, &ops);
     assert_eq!(
         order(&expected),
-        ["a", "c", "b"],
+        ["a", "c"],
         "the lined-up track, then the one that cut the line"
     );
-    assert_eq!(
-        expected.lined_up.as_ref().map(|next| &next.track),
-        Some(&track("a"))
-    );
+    assert_eq!(held(&expected), ["a"], "what is left after b");
 
     // Ten operations are too many orderings to fold each. Every ordering
     // of the last eight around the claim and the first add covers the

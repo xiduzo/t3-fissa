@@ -8,7 +8,7 @@ use jni::objects::{JByteArray, JObject, JString};
 use jni::sys::{jbyte, jint, jlong, jsize, jstring};
 use jni::JNIEnv;
 
-use crate::radio;
+use crate::{feed, radio};
 
 #[no_mangle]
 pub extern "system" fn Java_com_fissa_node_FissaNodeModule_nativeCall<'local>(
@@ -120,6 +120,25 @@ pub extern "system" fn Java_com_fissa_node_FissaNodeModule_nativeRadioNext<'loca
     // Null here reads as "nothing is asked": the command is lost, and the
     // node asks again when it matters.
     env.new_string(command)
+        .map_or(std::ptr::null_mut(), JString::into_raw)
+}
+
+/// What is newer than this door last gave out, as JSON, after waiting up to
+/// `timeout_ms` for it. Null when there is nothing. See
+/// [`feed::fissa_next`].
+#[no_mangle]
+pub extern "system" fn Java_com_fissa_node_FissaNodeModule_nativeNext<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    what: JString<'local>,
+    timeout_ms: jint,
+) -> jstring {
+    let what = text(&mut env, &what).unwrap_or_default();
+    let Some(news) = feed::next(&what, wait(timeout_ms)) else {
+        return std::ptr::null_mut();
+    };
+    // Null reads as "nothing new". The next change says all of it again.
+    env.new_string(news)
         .map_or(std::ptr::null_mut(), JString::into_raw)
 }
 

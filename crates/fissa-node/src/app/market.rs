@@ -375,4 +375,4 @@ fn offer(party: &Party, me: &VerifyingKey, what: Buy, now: u64) -> Offer {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -5,6 +5,11 @@ amends: 0002, 0006
 
 # The next track is lined up in the player's log, then handed to the speaker
 
+A player whose app may be stopped soon lines up three tracks at once, and the party
+keeps a list of line-ups: see
+[ADR-0014](0014-an-away-player-hands-three-tracks-ahead.md). What is said here about
+one line-up holds for each of them.
+
 The player used to start every track itself, at the moment the one before it ended.
 A phone that missed that moment (asleep, no network for a few seconds) left the room
 silent. Spotify has a queue of its own: a track added to it plays when the current

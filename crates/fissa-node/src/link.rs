@@ -1,6 +1,5 @@
 //! A link: two devices of one party joined by a stream of bytes that
-//! something else carries. Bluetooth, when two phones are in one room and
-//! not on one network.
+//! something else carries: Bluetooth, when two phones are in one room.
 //!
 //! The node does not know what carries the bytes. It is handed a [`Line`]
 //! and whoever carries the bytes keeps the [`Radio`]: what the other device
@@ -32,6 +31,12 @@
 //! 16 kB of frames before the other said it took them in, so a radio's own
 //! queue stays short.
 //!
+//! A link says something every few seconds, also when there is nothing to
+//! say, and it stays when the network reaches the same member. Both are for
+//! the iPhone that is locked in a pocket: iOS stops the app there, its
+//! network with it, and wakes it for a moment whenever bytes arrive over
+//! Bluetooth. So the phones in a room keep each other awake (ADR-0015).
+//!
 //! A link is not private: the bytes are not encrypted, and a party is open
 //! to whoever has its invite. Entries are signed, so nobody on the way can
 //! change one.
@@ -45,8 +50,6 @@
 //! - there is **another link** to the same member. The one the lower key
 //!   opened stays. When one device opened both, the later one stays,
 //! - this device has as many links as it keeps,
-//! - the member has been reachable **on the network** for a while, where
-//!   sync is faster and costs no radio,
 //! - the other side sent something that does not read, a frame over the
 //!   limit, or an entry that is not what its author signed,
 //! - the other side stopped taking bytes, or falls behind further than a
@@ -144,9 +147,9 @@ pub struct Limits {
     /// How long the other side may take no bytes while this one has some
     /// for it.
     pub stalled_after: Duration,
-    /// How long a member may be reachable on the network before the link
-    /// to them is ended.
-    pub on_network_for: Duration,
+    /// How often this device says that it is there on a link that is
+    /// otherwise silent.
+    pub speaks_every: Duration,
     /// How many new entries wait for a device that is behind. Past that
     /// its link is ended: the next one starts from what the device has.
     pub behind: usize,
@@ -158,7 +161,7 @@ impl Default for Limits {
             most: 4,
             hello_within: Duration::from_secs(10),
             stalled_after: Duration::from_secs(30),
-            on_network_for: Duration::from_secs(30),
+            speaks_every: Duration::from_secs(4),
             behind: 1024,
         }
     }
@@ -181,8 +184,6 @@ pub enum Why {
     Duplicate,
     /// The device has as many links as it keeps.
     Full,
-    /// The member is reachable on the network.
-    OnNetwork,
     /// Something was said that does not read, is over a limit, or is not
     /// what its author signed.
     Broken,
@@ -205,7 +206,6 @@ impl Why {
             Self::Removed => 4,
             Self::Duplicate => 5,
             Self::Full => 6,
-            Self::OnNetwork => 7,
             Self::Broken => 8,
             Self::Stalled => 9,
             Self::Slow => 10,
@@ -222,7 +222,6 @@ impl Why {
             4 => Self::Removed,
             5 => Self::Duplicate,
             6 => Self::Full,
-            7 => Self::OnNetwork,
             8 => Self::Broken,
             9 => Self::Stalled,
             10 => Self::Slow,
@@ -241,7 +240,6 @@ impl Why {
             Self::Removed => "removed",
             Self::Duplicate => "duplicate",
             Self::Full => "full",
-            Self::OnNetwork => "on-network",
             Self::Broken => "broken",
             Self::Stalled => "stalled",
             Self::Slow => "slow",

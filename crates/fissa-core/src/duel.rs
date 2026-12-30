@@ -10,8 +10,9 @@
 //!   track has to start. One duel is open at a time, and none while the host
 //!   is ending the party.
 //! - **Who.** A duel by the rules is between the first two tracks in the
-//!   queue that did not cut the line and that the player did not line up. A duel a member bought is between their
-//!   track and the one after it. `a` is the one that was ahead.
+//!   queue that did not cut the line and that the player did not line up. A
+//!   duel a member bought is between their track and the one after it. `a` is
+//!   the one that was ahead. None opens while a track is lined up.
 //! - **Votes.** One pick per member; the latest in their own log counts. A
 //!   pick for a track that is not in the duel counts for nothing.
 //! - **The end.** At `closes_at`, on its own clock, the player counts the
@@ -19,8 +20,9 @@
 //!   reaches the player later does not change it. The track with more picks
 //!   wins. A tie has no winner, and neither has a duel in which a track left
 //!   the queue meanwhile. A skip by the host closes a duel at once. So does a
-//!   new player with a duel the last one left open: it cannot go by another
-//!   device's clock.
+//!   player whose app may be stopped soon, because the tracks it hands over
+//!   wait for the result, and a new player with a duel the last one left
+//!   open: it cannot go by another device's clock.
 //! - **The prize.** The winner goes to the front of the queue, behind only
 //!   the tracks that cut the line. The loser keeps its place and its score.
 //!   Nobody earns or loses points.
@@ -294,16 +296,19 @@ impl Party {
         if self.open_duel().is_some() || self.ending.is_some() {
             return None;
         }
-        if let Some(call) = self.calls.first() {
+        // No duel opens before the speaker is through what it holds.
+        let held = u32::try_from(self.lined_up.len()).unwrap_or(u32::MAX);
+        let fixed = |track: &TrackId| self.lined_up.iter().any(|next| next.track == *track);
+        if let Some(call) = self.calls.iter().find(|call| !fixed(&call.track)) {
             return Some(Due {
-                after_tracks: 0,
+                after_tracks: held,
                 called_by: Some(call.by),
             });
         }
         let every = self.rules.duel_every.filter(|every| *every > 0)?;
         self.contenders()?;
         Some(Due {
-            after_tracks: every.saturating_sub(self.plays_since_duel),
+            after_tracks: every.saturating_sub(self.plays_since_duel).max(held),
             called_by: None,
         })
     }

@@ -39,21 +39,18 @@ pub(super) fn song(id: &str) -> Track {
     }
 }
 
-/// Polls as the app does: fetch a view when the version has moved.
+/// Waits as the app does: for the next view, until one looks right.
 pub(super) fn eventually(app: &App, what: &str, looks_right: impl Fn(&View) -> bool) -> View {
     let gives_up = Instant::now() + Duration::from_secs(30);
-    let mut seen = None;
+    let mut seen = Seen::default();
     loop {
-        let version = app.version();
-        if seen != Some(version) {
-            seen = Some(version);
-            let view = app.view();
-            if looks_right(&view) {
-                return view;
-            }
+        let left = gives_up.saturating_duration_since(Instant::now());
+        let view = app
+            .next_view(&mut seen, left)
+            .unwrap_or_else(|| panic!("still not true: {what}"));
+        if looks_right(&view) {
+            return view;
         }
-        assert!(Instant::now() < gives_up, "still not true: {what}");
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

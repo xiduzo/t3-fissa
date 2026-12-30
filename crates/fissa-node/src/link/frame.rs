@@ -29,6 +29,8 @@ pub(crate) const SYNC: u8 = 3;
 pub(crate) const GOSSIP: u8 = 4;
 pub(crate) const ACK: u8 = 5;
 pub(crate) const BYE: u8 = 6;
+/// Nothing but a sign of life. Whoever hears it has nothing to do.
+pub(crate) const HERE: u8 = 7;
 
 const KEY: usize = 32;
 const NONCE: usize = 16;

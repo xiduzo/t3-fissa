@@ -44,10 +44,11 @@ impl Speaker for Quiet {
 }
 
 /// Makes this app the party's player, with tracks of one length.
-fn plays(app: &App, duration_ms: u32) {
+pub(in crate::app) fn plays(app: &App, duration_ms: u32) {
     let fissa = app.fissa().expect("the app is in a party");
+    let away = app.away.subscribe();
     app.runtime.spawn(async move {
-        let Err(_stopped) = player::run(&fissa, &Quiet { duration_ms }, true).await;
+        let Err(_stopped) = player::run(&fissa, &Quiet { duration_ms }, true, away).await;
     });
 }
 

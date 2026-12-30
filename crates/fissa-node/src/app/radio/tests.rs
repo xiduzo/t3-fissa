@@ -56,7 +56,6 @@ fn a_phone_is_left_alone_for_a_while_after_its_link_ended() {
 
     assert_eq!(left_alone_for(Why::Closed), 5, "the connection broke");
     assert_eq!(left_alone_for(Why::Stalled), 5);
-    assert_eq!(left_alone_for(Why::OnNetwork), 60, "the network has it");
     assert_eq!(left_alone_for(Why::Duplicate), 60);
     assert_eq!(left_alone_for(Why::Full), 60);
     assert_eq!(left_alone_for(Why::Broken), 60);

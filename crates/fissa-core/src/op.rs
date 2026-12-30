@@ -170,9 +170,10 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "is_zero")]
         progress_ms: u32,
     },
-    /// The player fixed the track that follows the one that plays, and
-    /// handed it to its speaker's own queue. Counts only from the member who
-    /// holds `term`, and only the first one after a `TrackStarted`: what a
+    /// The player fixed the track that follows the one that plays and the
+    /// ones it lined up before, and handed it to its speaker's own queue.
+    /// Counts only from the member who holds `term`, only after a
+    /// `TrackStarted`, and not for a track the speaker still holds: what a
     /// speaker has in its queue cannot be taken out again. `duration_ms` is
     /// the track's length as Spotify gives it.
     TrackLinedUp {

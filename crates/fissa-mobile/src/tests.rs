@@ -270,6 +270,56 @@ fn the_node_starts() -> String {
     me
 }
 
+/// What is pushed, fetched as a native thread fetches it.
+fn pushed(what: &str, wait_ms: u32) -> Option<Value> {
+    let what = CString::new(what).expect("no NUL");
+    // SAFETY: `what` is a valid C string.
+    let raw = unsafe { feed::fissa_next(what.as_ptr(), wait_ms) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` came from `fissa_next` and is not freed yet.
+    let text = unsafe { CStr::from_ptr(raw) }
+        .to_str()
+        .expect("UTF-8")
+        .to_owned();
+    // SAFETY: `raw` came from `fissa_next` and is freed once.
+    unsafe { fissa_string_free(raw) };
+    Some(serde_json::from_str(&text).expect("JSON"))
+}
+
+/// In a party with one waiting track.
+fn news_through_the_door() {
+    while pushed("view", 200).is_some() {}
+    let glance = pushed("glance", PATIENCE_MS).expect("the glance as it is");
+    assert_eq!(glance["party"]["name"], "Mila's kitchen");
+    assert_eq!(glance["party"]["waiting"], 1);
+    assert_eq!(glance["party"]["next"]["artists"], json!(["Rick Astley"]));
+    assert_eq!(glance["party"]["playing"], Value::Null);
+    assert_eq!(glance["party"]["iAmThePlayer"], false);
+    assert_eq!(glance["party"]["musicUntilMs"], Value::Null);
+    assert_eq!(glance["signIn"], 0);
+
+    answer("setProfile", Some(json!({ "name": "Mila B" })));
+    let view = pushed("view", PATIENCE_MS).expect("the new name is news");
+    assert_eq!(view["profile"]["name"], "Mila B");
+    assert_eq!(
+        answer("away", Some(json!({ "away": true })))["value"],
+        Value::Null
+    );
+    answer("away", Some(json!({ "away": false })));
+    assert_eq!(answer("keys", None), json!({ "value": null }));
+    assert_eq!(answer("renew", None), json!({ "value": "signedOut" }));
+
+    let asked = Instant::now();
+    assert_eq!(pushed("nothing we know", 100), None);
+    assert!(
+        asked.elapsed() >= Duration::from_millis(100),
+        "it never spins"
+    );
+    answer("setProfile", Some(json!({ "name": "Mila" })));
+}
+
 /// The node is one per process, so everything that needs it is one test.
 #[test]
 fn a_party_through_the_door() {
@@ -316,6 +366,7 @@ fn a_party_through_the_door() {
     assert_eq!(view["rules"]["spotsPerHour"], 5);
     assert_eq!(view["spots"]["used"], 1);
 
+    news_through_the_door();
     the_shop_through_the_door("4uLU6hMCjMI75M1A2tKUQC");
 
     let rules = json!({

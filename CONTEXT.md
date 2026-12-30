@@ -167,13 +167,15 @@ The player fixing the track that plays next, about 20 seconds before the current
 ends, and handing it to its speaker's own queue. From then on votes, purchases and
 duels do not change what plays next, and the speaker moves on by itself if the
 player's phone misses the moment (see
-[ADR-0007](docs/adr/0007-the-next-track-is-lined-up-in-the-players-log.md)).
+[ADR-0007](docs/adr/0007-the-next-track-is-lined-up-in-the-players-log.md)). A player
+whose app is off the screen on an iPhone lines up three tracks at once
+([ADR-0014](docs/adr/0014-an-away-player-hands-three-tracks-ahead.md)).
 _Avoid_: Pre-queue, preload, hand-over (that is a host naming the next host).
 
 **Speaker**:
 Where the player's music comes out: a Spotify device of the member who is the player.
-It has a queue of its own, which the party uses for one track at a time: the one that
-is lined up.
+It has a queue of its own, which the party uses for what is lined up and nothing
+else: one track, or three while the player is away.
 
 ### Points
 

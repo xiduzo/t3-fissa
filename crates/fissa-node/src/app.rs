@@ -2,17 +2,17 @@
 //!
 //! One `App` per process. Every method is a plain blocking call, so the
 //! bridge to the app stays a thin layer: it turns JSON into a call here and
-//! the answer back into JSON. The app learns about changes by asking for
-//! [`App::version`] and fetching a new [`View`] when the number has moved.
+//! the answer back into JSON. The app learns about changes from
+//! [`App::next_view`], which sleeps until there is something new.
 
 use std::cmp;
 use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use fissa_core::{
     Action, Ending, HostAction, Party, Purchase, Refusal, Rules, TrackId, TrackInfo, Vote,
@@ -22,11 +22,13 @@ use p2panda_core::{Hash, SigningKey, Topic, VerifyingKey};
 use p2panda_net::iroh_endpoint::IrohConfig;
 use thiserror::Error;
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::link::Limits;
 use crate::node::{self, Config, Fissa, Node};
 use crate::player::{self, OnSpotify};
+use crate::pulse::Pulse;
 use crate::spotify::{self, Account, Device, Playlist, Spotify, Track};
 
 #[derive(Debug, Error)]
@@ -187,6 +189,10 @@ const NETWORK: &[u8] = b"fissa/1";
 /// See [`Settings::kept_for`].
 pub const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// A player that was given a new access token and is refused within this
+/// time was not refused for an old one.
+const A_NEW_TOKEN_WORKS: Duration = Duration::from_secs(60);
+
 pub struct Settings {
     /// The device's identity, kept by the app in secure storage. `None` on
     /// first launch: a new one is made, and [`App::secret`] returns it.
@@ -244,6 +250,23 @@ impl Drop for Joined {
 struct SignIn {
     spotify: Spotify,
     device: Option<String>,
+    /// What keeps the sign-in good, and the task that does. `None` for an
+    /// access token without a refresh token.
+    kept: Option<(Arc<Renewal>, JoinHandle<()>)>,
+}
+
+impl SignIn {
+    fn renewal(&self) -> Option<Arc<Renewal>> {
+        self.kept.as_ref().map(|(renewal, _)| Arc::clone(renewal))
+    }
+}
+
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        if let Some((_, task)) = &self.kept {
+            task.abort();
+        }
+    }
 }
 
 pub struct App {
@@ -258,8 +281,12 @@ pub struct App {
     may_play: AtomicBool,
     /// Why the player loop stopped, shared with the loop's task.
     stopped: Arc<Mutex<Option<String>>>,
-    /// Counts changes that are not changes to the party.
-    local: Arc<AtomicU64>,
+    /// Beats when a view may show something new.
+    pulse: Pulse,
+    /// Counts the changes of the tokens the app keeps.
+    turn: Turn,
+    /// The system may stop this app soon: see [`App::set_away`].
+    away: watch::Sender<bool>,
     /// Where the invite of the party this device is in is kept.
     party_file: Option<PathBuf>,
     /// Shared with the task that says hello when a device that joined a
@@ -317,13 +344,13 @@ impl App {
         let node = runtime
             .block_on(Node::start(key.clone(), config))
             .map_err(|error| AppError::Start(error.to_string()))?;
-        let local = Arc::<AtomicU64>::default();
+        let pulse = node.pulse();
         let lobby = runtime
             .block_on(nearby::Lobby::start(
                 &node,
                 &settings.network_id,
                 settings.nearby,
-                Arc::clone(&local),
+                pulse.clone(),
             ))
             .map_err(|error| AppError::Start(error.to_string()))?;
         let app = Self {
@@ -334,7 +361,9 @@ impl App {
             sign_in: Arc::default(),
             may_play: AtomicBool::new(false),
             stopped: Arc::default(),
-            local,
+            turn: Turn::new(pulse.clone()),
+            pulse,
+            away: watch::channel(false).0,
             party_file,
             profile: Arc::new(Mutex::new(profile)),
             profile_file,
@@ -533,7 +562,7 @@ impl App {
             .as_ref()
             .filter(|old| old.invite.topic != invite.topic)
             .map(|old| (Arc::clone(&old.fissa), old.invite.topic));
-        self.retire(old);
+        drop(old);
         *joined = Some(Joined {
             invite: invite.clone(),
             fissa: Arc::clone(&fissa),
@@ -547,6 +576,11 @@ impl App {
         }
         self.radio.work_for(Some(invite.topic));
         self.lobby.announce(&self.runtime, &fissa, invite);
+        // Not kept: it ends by itself when the party is let go.
+        drop(
+            self.runtime
+                .spawn(clock::run(Arc::downgrade(&fissa), self.pulse.clone())),
+        );
         if let Some(file) = &self.party_file {
             // Best effort: without the file a restart leaves the party.
             let _ = std::fs::write(file, invite.to_string());
@@ -614,7 +648,7 @@ impl App {
         let gone = left
             .as_ref()
             .map(|left| (Arc::clone(&left.fissa), left.invite.topic));
-        self.retire(left);
+        drop(left);
         if let Some((fissa, topic)) = gone {
             self.forget(&fissa, topic);
         }
@@ -625,21 +659,32 @@ impl App {
         self.changed();
     }
 
-    /// Signs this device in to Spotify, so it can search. Call it again with
-    /// a fresh token after a refresh.
+    /// Signs this device in to Spotify, so it can search, for as long as
+    /// this access token lasts. The app uses [`App::stay_signed_in`].
     ///
     /// `play` says whether this device may become the player; `None` leaves
     /// that as it was. It starts as no.
     pub fn sign_in(&self, access_token: &str, device: Option<String>, play: Option<bool>) {
+        self.signed_in_with(Spotify::new(access_token), device, play, None);
+    }
+
+    fn signed_in_with(
+        &self,
+        spotify: Spotify,
+        device: Option<String>,
+        play: Option<bool>,
+        kept: Option<(Arc<Renewal>, JoinHandle<()>)>,
+    ) {
         if let Some(play) = play {
             self.may_play.store(play, Ordering::Relaxed);
         }
         let mut sign_in = locked(&self.sign_in);
-        // A refreshed token keeps the speaker that was chosen.
+        // Signing in again keeps the speaker that was chosen.
         let device = device.or_else(|| sign_in.as_ref().and_then(|was| was.device.clone()));
         *sign_in = Some(SignIn {
-            spotify: Spotify::new(access_token),
+            spotify,
             device,
+            kept,
         });
         drop(sign_in);
         self.play(locked(&self.joined).as_mut());
@@ -660,6 +705,7 @@ impl App {
         *locked(&self.sign_in) = Some(SignIn {
             spotify: Spotify::at(api, access_token),
             device: None,
+            kept: None,
         });
         self.changed();
     }
@@ -981,10 +1027,17 @@ impl App {
     /// Moves whenever [`App::view`] may show something new.
     #[must_use]
     pub fn version(&self) -> u64 {
-        let party = locked(&self.joined)
-            .as_ref()
-            .map_or(0, |joined| *joined.fissa.changes().borrow());
-        party + self.local.load(Ordering::Relaxed)
+        self.pulse.count()
+    }
+
+    /// Says whether the system may stop this app soon: an iPhone's does once
+    /// the app has left the screen. A player that is away hands its speaker
+    /// more tracks ahead, so the music outlives the app.
+    pub fn set_away(&self, away: bool) {
+        self.away.send_replace(away);
+        // The clock of a task stands still while the phone sleeps. On the
+        // way back everything that waits for one looks again.
+        self.changed();
     }
 
     #[must_use]
@@ -1071,17 +1124,8 @@ impl App {
         Ok(())
     }
 
-    /// Keeps [`App::version`] moving forward when a party is left: what the
-    /// party counted is added to what the app counts itself.
-    fn retire(&self, left: Option<Joined>) {
-        if let Some(left) = left {
-            let counted = *left.fissa.changes().borrow();
-            self.local.fetch_add(counted, Ordering::Relaxed);
-        }
-    }
-
     fn changed(&self) {
-        self.local.fetch_add(1, Ordering::Relaxed);
+        self.pulse.beat();
     }
 
     /// Runs the player loop for the party, if this device is signed in and
@@ -1106,11 +1150,29 @@ impl App {
         };
         let fissa = Arc::clone(&joined.fissa);
         let stopped = Arc::clone(&self.stopped);
-        let local = Arc::clone(&self.local);
+        let pulse = self.pulse.clone();
+        let renewal = sign_in.renewal();
+        let away = self.away.subscribe();
         joined.player = Some(self.runtime.spawn(async move {
-            let Err(why) = player::run(&fissa, &speaker, true).await;
+            let mut renewed_at: Option<Instant> = None;
+            let why = loop {
+                let Err(why) = player::run(&fissa, &speaker, true, away.clone()).await;
+                // The phone slept past the end of its access token. A new
+                // one is all it takes. When a new one is refused as well,
+                // the member has to look.
+                let new = renewed_at.is_some_and(|at| at.elapsed() < A_NEW_TOKEN_WORKS);
+                match (&why, &renewal) {
+                    (player::Stopped::SignedOut, Some(renewal)) if !new => {
+                        if renewal.renew().await != Renewed::Fresh {
+                            break why;
+                        }
+                        renewed_at = Some(Instant::now());
+                    }
+                    _ => break why,
+                }
+            };
             *locked(&stopped) = Some(why.to_string());
-            local.fetch_add(1, Ordering::Relaxed);
+            pulse.beat();
         }));
     }
 }
@@ -1140,19 +1202,28 @@ fn member(party: &Party, id: &str) -> Result<VerifyingKey, AppError> {
         .ok_or(AppError::NotAMember)
 }
 
+mod clock;
+mod feed;
+mod glance;
 mod market;
 mod nearby;
 mod radio;
 mod search;
+mod sign_in;
 #[cfg(test)]
 mod tests;
 mod view;
 
+pub use feed::Seen;
 pub use market::{
     Buy, Contender, DuelComing, DuelView, Duels, Offer, Pending, Shop, SpendView, Tag,
 };
 pub use nearby::Timing;
 pub use radio::{Command, Pulled, RadioEvent};
+pub use sign_in::{Keys, Renewed};
+use sign_in::{Renewal, Turn};
+
+pub use glance::{Glance, GlanceParty, GlancePlaying, GlanceTrack};
 
 pub use view::{
     EndingView, HandOver, Nearby, NearbyTrack, Out, Person, Playing, Profile, Protocol, Recap,

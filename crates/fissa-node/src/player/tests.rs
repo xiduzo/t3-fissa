@@ -145,10 +145,19 @@ async fn party_of_one(topic: u8, tracks: &[&str]) -> (Node, Arc<Fissa>) {
     (node, Arc::new(fissa))
 }
 
+/// Runs the loop on a device whose app is on the screen.
 fn playing(fissa: &Arc<Fissa>, speaker: &Arc<Stand>) -> tokio::task::JoinHandle<Stopped> {
+    playing_when(fissa, speaker, watch::channel(false).1)
+}
+
+fn playing_when(
+    fissa: &Arc<Fissa>,
+    speaker: &Arc<Stand>,
+    away: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<Stopped> {
     let (fissa, speaker) = (Arc::clone(fissa), Arc::clone(speaker));
     tokio::spawn(async move {
-        match run(&fissa, &*speaker, true).await {
+        match run(&fissa, &*speaker, true, away).await {
             Err(stopped) => stopped,
         }
     })
@@ -242,7 +251,7 @@ async fn the_next_track_is_handed_to_the_speaker_and_not_started_again() {
 
     let player = playing(&fissa, &speaker);
     let party = eventually(&fissa, "the second track is lined up", |party| {
-        party.lined_up.is_some()
+        !party.lined_up.is_empty()
     })
     .await;
     assert_eq!(party.plays.len(), 1, "while the first one plays");
@@ -265,7 +274,7 @@ async fn the_next_track_is_handed_to_the_speaker_and_not_started_again() {
         gap < 1_000_000,
         "recorded as started when the speaker started it: {gap}"
     );
-    assert_eq!(party.lined_up, None);
+    assert_eq!(party.lined_up, []);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -274,7 +283,7 @@ async fn votes_after_the_line_up_do_not_change_what_plays_next() {
     let speaker = Arc::new(Stand::of_tracks_lasting(FOUR_SECONDS));
     let player = playing(&fissa, &speaker);
     eventually(&fissa, "the second track is lined up", |party| {
-        party.lined_up.is_some()
+        !party.lined_up.is_empty()
     })
     .await;
 
@@ -324,7 +333,7 @@ async fn a_loop_that_starts_again_does_not_hand_the_track_over_twice() {
     let speaker = Arc::new(Stand::of_tracks_lasting(FOUR_SECONDS));
     let before = playing(&fissa, &speaker);
     eventually(&fissa, "the second track is lined up", |party| {
-        party.lined_up.is_some()
+        !party.lined_up.is_empty()
     })
     .await;
     before.abort();
@@ -348,7 +357,7 @@ async fn a_skip_moves_the_speaker_on_to_the_track_that_is_lined_up() {
     let player = playing(&fissa, &speaker);
     // Thirty seconds: lined up after ten, and skipped long before the end.
     let party = eventually(&fissa, "the second track is lined up", |party| {
-        party.lined_up.is_some()
+        !party.lined_up.is_empty()
     })
     .await;
 
@@ -379,7 +388,7 @@ async fn a_lined_up_track_that_is_taken_back_is_replaced_when_the_speaker_gets_t
     let speaker = Arc::new(Stand::of_tracks_lasting(FOUR_SECONDS));
     let player = playing(&fissa, &speaker);
     let party = eventually(&fissa, "the second track is lined up", |party| {
-        party.lined_up.is_some()
+        !party.lined_up.is_empty()
     })
     .await;
 
@@ -399,4 +408,116 @@ async fn a_lined_up_track_that_is_taken_back_is_replaced_when_the_speaker_gets_t
         speaker.deck().queue.is_empty(),
         "the track that was taken back is out of the speaker's queue"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_goes_away_hands_three_tracks_over_at_once() {
+    let (_node, fissa) = party_of_one(20, &["first", "a", "b", "c", "d"]).await;
+    let speaker = Arc::new(Stand::of_tracks_lasting(Duration::from_secs(60)));
+    let (away, told) = watch::channel(false);
+    let player = playing_when(&fissa, &speaker, told);
+    eventually(&fissa, "the first track plays", |party| {
+        party.plays.len() == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(speaker.asked(), ["first"], "the end is a minute off");
+
+    let left = Instant::now();
+    away.send_replace(true);
+    let party = eventually(&fissa, "three tracks are lined up", |party| {
+        party.lined_up.len() == 3
+    })
+    .await;
+    assert!(left.elapsed() < Duration::from_secs(2), "at once");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    player.abort();
+
+    assert_eq!(speaker.asked(), ["first", "+a", "+b", "+c"]);
+    let fixed: Vec<bool> = party.queue.iter().map(|queued| queued.lined_up).collect();
+    assert_eq!(fixed, [true, true, true, false]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_slept_through_tracks_writes_down_what_played() {
+    let (_node, fissa) = party_of_one(21, &["first", "a", "b", "c"]).await;
+    let speaker = Arc::new(Stand::of_tracks_lasting(FOUR_SECONDS));
+    let before = playing_when(&fissa, &speaker, watch::channel(true).1);
+    eventually(&fissa, "three tracks are lined up", |party| {
+        party.lined_up.len() == 3
+    })
+    .await;
+    // The system stops the app, and it wakes in the middle of the third.
+    before.abort();
+    let _ = before.await;
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    assert_eq!(fissa.party().plays.len(), 1, "nobody wrote anything down");
+
+    let after = playing(&fissa, &speaker);
+    let party = eventually(&fissa, "the tracks that played are there", |party| {
+        party.plays.len() == 3
+    })
+    .await;
+    after.abort();
+
+    let played: Vec<&str> = party
+        .plays
+        .iter()
+        .map(|play| play.track.0.as_str())
+        .collect();
+    assert_eq!(played, ["first", "a", "b"]);
+    for pair in party.plays.windows(2) {
+        let gap = pair[1].started_at.abs_diff(pair[0].ends_at());
+        assert!(gap < 1_000_000, "each began when the last one ended: {gap}");
+    }
+    assert_eq!(party.lined_up.len(), 1, "the speaker still holds c");
+    assert_eq!(speaker.asked(), ["first", "+a", "+b", "+c"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_taken_back_with_more_behind_it_is_skipped_on_the_speaker() {
+    let (_node, fissa) = party_of_one(22, &["first", "a", "b"]).await;
+    let speaker = Arc::new(Stand::of_tracks_lasting(FOUR_SECONDS));
+    let player = playing_when(&fissa, &speaker, watch::channel(true).1);
+    let party = eventually(&fissa, "both tracks are lined up", |party| {
+        party.lined_up.len() == 2
+    })
+    .await;
+
+    let take_back = Action::RemoveTrack {
+        add: party.queue[0].add,
+    };
+    fissa.act(take_back).await.expect("the track is taken back");
+    let party = eventually(&fissa, "the next track has started", |party| {
+        party.plays.len() == 2
+    })
+    .await;
+    player.abort();
+
+    assert_eq!(party.plays[1].track, track("b"));
+    assert_eq!(
+        speaker.asked(),
+        ["first", "+a", "+b", ">"],
+        "a start would leave b in the speaker's queue, to play twice"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_handed_over_behind_a_track_the_speaker_refused() {
+    let (_node, fissa) = party_of_one(23, &["first", "a", "b"]).await;
+    let speaker = Arc::new(Stand {
+        refuses_the_queue: true,
+        ..Stand::of_tracks_lasting(FOUR_SECONDS)
+    });
+
+    let player = playing_when(&fissa, &speaker, watch::channel(true).1);
+    let party = eventually(&fissa, "the next track has started", |party| {
+        party.plays.len() == 2
+    })
+    .await;
+    player.abort();
+
+    assert_eq!(party.plays[1].track, track("a"));
+    let asked = speaker.asked();
+    assert_eq!(asked[..3], ["first", "+a", "a"], "{asked:?}");
 }

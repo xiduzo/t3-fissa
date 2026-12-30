@@ -49,9 +49,10 @@ node does not know it exists.
   not 64 hex digits is not passed on.
 - **IPv4 only.** A link-local IPv6 address needs its interface with it, which `know`
   does not take. A network with only IPv6 finds nobody this way.
-- **Nothing while the app is in the background.** iOS suspends the app's sockets, so
-  the advert is withdrawn when the app leaves the screen and placed again when it is
-  back.
+- **Little while an iPhone's app is in the background.** iOS suspends the app's sockets,
+  so the advert is withdrawn when the time iOS gives it is up (at most 25 seconds) and
+  placed again when it is back. On Android a party keeps it going
+  ([ADR-0015](0015-the-party-goes-on-in-the-background.md)).
 - **Native code in two languages that no test runs.** The Swift finder was run on a
   Mac against adverts made with `dns-sd`. On a phone it is checked by hand
   (`docs/steering/QA.md`).

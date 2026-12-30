@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, sleep_until, timeout, Instant};
 
 use super::frame::{
-    self, frame, Frame, Hello, Parser, Synced, ACK, BYE, GOSSIP, HELLO, PROOF, SYNC, VERSION,
+    self, frame, Frame, Hello, Parser, Synced, ACK, BYE, GOSSIP, HELLO, HERE, PROOF, SYNC, VERSION,
 };
 use super::links::Rank;
 use super::{Arrived, Ended, Line, Phase, Side, Why, ACK_EVERY, WINDOW};
@@ -27,8 +27,8 @@ const FRAMES: usize = 16;
 /// How many things the sync has to report wait before it has to.
 const EVENTS: usize = 64;
 
-/// How often a link looks at whether it should still be there.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How long a link waits after a look at whether it should still be there.
+const LOOK_AFTER: Duration = Duration::from_millis(200);
 
 /// How far each side has come, shared by the part that reads and the part
 /// that writes.
@@ -143,14 +143,28 @@ async fn give(
     bytes: Vec<u8>,
     patience: Duration,
 ) -> Result<(), Ended> {
-    match timeout(patience, said.send(bytes)).await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(_)) => {
-            sleep(patience).await;
-            Err(Ended::theirs(Why::Closed))
+    loop {
+        let from = Instant::now();
+        match timeout(patience, said.reserve()).await {
+            Ok(Ok(room)) => {
+                room.send(bytes);
+                return Ok(());
+            }
+            Ok(Err(_)) => {
+                sleep(patience).await;
+                return Err(Ended::theirs(Why::Closed));
+            }
+            Err(_) if overslept(from + patience) => {}
+            Err(_) => return Err(Ended::ours(Why::Stalled)),
         }
-        Err(_) => Err(Ended::ours(Why::Stalled)),
     }
+}
+
+/// Whether this device woke well after the moment it wanted to wake at. The
+/// system stopped the app in between, and the radio with it. The time that
+/// passed says nothing about the other side, so it is given anew.
+fn overslept(wanted: Instant) -> bool {
+    wanted.elapsed() > Duration::from_secs(2)
 }
 
 /// Sends frames, no further ahead of what the other side took in than the
@@ -217,7 +231,10 @@ async fn write(
                 None => return Ended::theirs(Why::Closed),
             },
             () = sleep_until(moved + patience), if waiting.is_some() => {
-                return Ended::ours(Why::Stalled);
+                if !overslept(moved + patience) {
+                    return Ended::ours(Why::Stalled);
+                }
+                moved = Instant::now();
             }
         }
     }
@@ -355,6 +372,7 @@ async fn talk(
         ended = hear(home, id, &mut frames, &heard) => ended,
         ended = pass(home, id, &mut events) => ended,
         ended = watch_over(home, them) => ended,
+        ended = speak(home, &out) => ended,
     };
     // What the sync took in before it stopped.
     while let Ok(event) = events.try_recv() {
@@ -429,31 +447,30 @@ async fn pass(home: &Shared, id: u64, events: &mut mpsc::Receiver<TopicLogSyncEv
     std::future::pending().await
 }
 
-/// Ends the link when it should not be there any more: a host removed the
-/// member, or the network has reached them for a while.
+/// Ends the link when a host removes the member at its other end.
 async fn watch_over(home: &Shared, them: VerifyingKey) -> Ended {
-    let limits = home.links.limits;
     let mut changes = home.changed.subscribe();
-    let mut look = tokio::time::interval(
-        LOOK_EVERY
-            .min(limits.on_network_for / 4)
-            .max(Duration::from_millis(1)),
-    );
-    // The first look is at once, and at the party as it is: a host may have
-    // removed the member since the hello.
-    let mut looked = false;
     loop {
-        look.tick().await;
-        if !looked || changes.has_changed().unwrap_or(false) {
-            looked = true;
-            changes.borrow_and_update();
-            if home.party().removed(&them) {
-                return Ended::ours(Why::Removed);
-            }
+        // The first look is at once, and at the party as it is: a host may
+        // have removed the member since the hello.
+        changes.borrow_and_update();
+        if home.party().removed(&them) {
+            return Ended::ours(Why::Removed);
         }
-        let reached = home.links.reached_for(&them);
-        if reached.is_some_and(|reached| reached >= limits.on_network_for) {
-            return Ended::ours(Why::OnNetwork);
+        if changes.changed().await.is_err() {
+            return Ended::ours(Why::Closed);
+        }
+        // Many entries come at once when a device joins. One look will do.
+        sleep(LOOK_AFTER).await;
+    }
+}
+
+/// Says that this device is there, again and again.
+async fn speak(home: &Shared, out: &mpsc::Sender<Vec<u8>>) -> Ended {
+    loop {
+        sleep(home.links.limits.speaks_every).await;
+        if let Err(ended) = send(out, HERE, &[]).await {
+            return ended;
         }
     }
 }

@@ -7,8 +7,9 @@
 //! for. Android reaches the same [`call`] through JNI (see `android.rs`).
 //!
 //! Only strings cross there: no handles and no callbacks. The app learns
-//! about changes by asking for `version` and fetching a new `view` when the
-//! number has moved.
+//! about changes from [`feed::fissa_next`], a call that sleeps until there
+//! is something new. A native thread sits in it and passes the answer on to
+//! JavaScript as an event, so nothing asks on a timer.
 //!
 //! The phone's radio has three functions more, in [`radio`]. They carry
 //! bytes, which a string cannot, and they too are only ever called by the
@@ -18,10 +19,11 @@ use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::panic::catch_unwind;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use fissa_core::{Ending, TrackId, Vote};
-use fissa_node::app::{App, AppError, Buy, Invite, RadioEvent, RulesView, Settings};
+use fissa_node::app::{App, AppError, Buy, Invite, Keys, RadioEvent, RulesView, Settings};
 use fissa_node::spotify::Track;
 use p2panda_core::VerifyingKey;
 use serde::de::DeserializeOwned;
@@ -30,6 +32,7 @@ use serde_json::{json, Value};
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod feed;
 pub mod radio;
 
 /// Goes up when an operation or a field is renamed, removed or changes
@@ -38,6 +41,9 @@ pub const ABI_VERSION: u32 = 2;
 
 /// The one node of this process.
 static APP: Mutex<Option<Arc<App>>> = Mutex::new(None);
+
+/// Wakes who waits for the node to start.
+static STARTED: Condvar = Condvar::new();
 
 /// Why a call was refused: a stable code for the app, a message for people.
 struct Fault {
@@ -93,9 +99,27 @@ struct Join {
 #[serde(rename_all = "camelCase")]
 struct SignIn {
     access_token: String,
+    /// With these the node keeps the sign-in good by itself.
+    #[serde(flatten)]
+    renewal: Option<Renewal>,
     device: Option<String>,
     /// Whether this device may become the player. Absent: as it was.
     play: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Renewal {
+    client_id: String,
+    refresh_token: String,
+    /// When the access token expires, in milliseconds since 1970.
+    expires_at_ms: u64,
+}
+
+/// Whether the system may stop the app soon.
+#[derive(Deserialize)]
+struct Away {
+    away: bool,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +251,9 @@ fn asked(op: &str, request: Option<&str>) -> Result<Option<Value>, Fault> {
         "start" => start(&read(request)?),
         "version" => done(app()?.version()),
         "view" => done(app()?.view()),
+        "glance" => done(app()?.glance()),
+        "keys" => done(app()?.keys()),
+        "renew" => done(app()?.renew()),
         "host" => {
             let host: Host = read(request)?;
             done(app()?.host(host.name.as_deref())?.to_string())
@@ -301,6 +328,10 @@ fn told(op: &str, request: Option<&str>) -> Result<(), Fault> {
             app()?.set_profile(&profile.name, profile.image)?;
         }
         "signOut" => app()?.sign_out(),
+        "away" => {
+            let away: Away = read(request)?;
+            app()?.set_away(away.away);
+        }
         "playOn" => {
             let on: PlayOn = read(request)?;
             app()?.play_on(on.device)?;
@@ -327,7 +358,20 @@ fn told(op: &str, request: Option<&str>) -> Result<(), Fault> {
         }
         "signIn" => {
             let sign_in: SignIn = read(request)?;
-            app()?.sign_in(&sign_in.access_token, sign_in.device, sign_in.play);
+            let app = app()?;
+            match sign_in.renewal {
+                Some(renewal) => app.stay_signed_in(
+                    Keys {
+                        client_id: renewal.client_id,
+                        access_token: sign_in.access_token,
+                        refresh_token: renewal.refresh_token,
+                        expires_at_ms: renewal.expires_at_ms,
+                    },
+                    sign_in.device,
+                    sign_in.play,
+                ),
+                None => app.sign_in(&sign_in.access_token, sign_in.device, sign_in.play),
+            }
         }
         "add" => {
             let add: Add = read(request)?;
@@ -404,6 +448,15 @@ fn app() -> Result<Arc<App>, Fault> {
         .ok_or_else(|| Fault::new("not-started", "call start first"))
 }
 
+/// The node, once it runs. `None` when it did not start within `wait`.
+fn app_within(wait: Duration) -> Option<Arc<App>> {
+    let running = APP.lock().unwrap_or_else(PoisonError::into_inner);
+    let (running, _) = STARTED
+        .wait_timeout_while(running, wait, |running| running.is_none())
+        .unwrap_or_else(PoisonError::into_inner);
+    running.clone()
+}
+
 /// Starts the node, or says who this device is when it already runs. The
 /// app keeps the returned secret in secure storage and passes it back on
 /// the next launch, so the device stays the same member.
@@ -421,6 +474,7 @@ fn start(request: &Start) -> Result<Value, Fault> {
         settings.data = request.data_dir.as_deref().map(Into::into);
         let app = Arc::new(App::start(settings)?);
         *running = Some(Arc::clone(&app));
+        STARTED.notify_all();
         app
     };
     drop(running);

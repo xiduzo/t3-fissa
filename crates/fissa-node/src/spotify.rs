@@ -6,7 +6,7 @@
 //!
 //! Request shapes follow the Web API reference as read on 28 December 2026.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use fissa_core::TrackId;
@@ -15,7 +15,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 const API: &str = "https://api.spotify.com/v1";
-const ACCOUNTS: &str = "https://accounts.spotify.com";
+pub(crate) const ACCOUNTS: &str = "https://accounts.spotify.com";
 
 /// An HTTP client that trusts the certificate authorities compiled into the
 /// app (Mozilla's list) and uses its own crypto, so it asks nothing of the
@@ -140,7 +140,8 @@ pub struct Tokens {
 pub struct Spotify {
     http: reqwest::Client,
     api: String,
-    token: String,
+    /// Shared by every clone, so a new token reaches a player that runs.
+    token: Arc<RwLock<String>>,
 }
 
 impl Spotify {
@@ -155,14 +156,19 @@ impl Spotify {
         Self {
             http: https(),
             api: api.into(),
-            token: access_token.into(),
+            token: Arc::new(RwLock::new(access_token.into())),
         }
+    }
+
+    /// Goes on with a new access token, here and in every clone.
+    pub(crate) fn renewed(&self, access_token: &str) {
+        access_token.clone_into(&mut self.token.write().unwrap_or_else(PoisonError::into_inner));
     }
 
     fn request(&self, method: Method, path: &str) -> RequestBuilder {
         self.http
             .request(method, format!("{}{path}", self.api))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.read().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Looks one track up. The player needs its length before it starts it.
@@ -387,11 +393,13 @@ impl Spotify {
 ///
 /// [`Error::SignedOut`] when the refresh token is no longer good and the
 /// member has to sign in again.
-pub async fn refresh(client_id: &str, refresh_token: &str) -> Result<Tokens, Error> {
-    refresh_at(ACCOUNTS, client_id, refresh_token).await
-}
-
-async fn refresh_at(accounts: &str, client_id: &str, refresh_token: &str) -> Result<Tokens, Error> {
+///
+/// `accounts` is [`ACCOUNTS`], or a stand-in for it in a test.
+pub(crate) async fn refresh_at(
+    accounts: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<Tokens, Error> {
     let response = https()
         .post(format!("{accounts}/api/token"))
         .form(&[

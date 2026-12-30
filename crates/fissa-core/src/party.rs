@@ -16,10 +16,10 @@
 //!   holder of its term. They are ordered by term, then by position in the
 //!   player's log. Each one ends the track's round. The last play is what is
 //!   playing now.
-//! - **Line-up.** The first `TrackLinedUp` a player wrote after the last
-//!   play fixes the track that plays next, whatever the votes say later. It
-//!   counts while its author is the player and until the next play. See
-//!   [`LinedUp`].
+//! - **Line-up.** Each `TrackLinedUp` a player wrote fixes one more track to
+//!   follow what plays, in the order they were written, whatever the votes
+//!   say later. It counts while its author is the player, until that track or
+//!   one lined up after it plays. See [`LinedUp`].
 //! - **Tracks.** In a round, a track belongs to whoever added it first for
 //!   that round, among the adds that were not taken back. With no add for the
 //!   round, it still belongs to its owner of the round before.
@@ -44,6 +44,7 @@ use p2panda_core::{Hash, VerifyingKey};
 use crate::duel::{self, Call, Closed, Duel, Opened};
 use crate::hosting::{hosting, Host, Hosting};
 use crate::op::{Action, Ending, HostAction, Op, Purchase, Rules, TrackId, TrackInfo, Vote};
+use crate::player::TAKEOVER_AFTER;
 use crate::spend::{self, Spent, Unsettled, BOOST, SHIELD_FOR};
 
 /// What every member starts with.
@@ -137,11 +138,34 @@ impl Play {
     }
 }
 
-/// The track the player handed to its speaker's own queue, to follow the
-/// one that plays.
+/// What comes out of the speaker, written down or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnAir {
+    pub track: TrackId,
+    /// The player's clock when it started, in microseconds.
+    pub started_at: u64,
+    pub duration_ms: u32,
+    /// Whose track it is.
+    pub added_by: Option<VerifyingKey>,
+    /// How many of the held tracks the speaker has begun: this one and those
+    /// before it. 0 while the last play goes on.
+    begun: usize,
+}
+
+impl OnAir {
+    /// When the track is over on the player's clock, in microseconds.
+    #[must_use]
+    pub fn ends_at(&self) -> u64 {
+        self.started_at
+            .saturating_add(u64::from(self.duration_ms) * 1_000)
+    }
+}
+
+/// A track the player handed to its speaker's own queue, to follow what
+/// plays and what was handed over before it.
 ///
 /// A speaker cannot be told to forget a track in its queue, so from here on
-/// the next track is fixed. Only a line-up of the player counts: a new
+/// the track and its place are fixed. Only a line-up of the player counts: a new
 /// player has another speaker, with nothing in its queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinedUp {
@@ -156,6 +180,13 @@ pub struct LinedUp {
     /// `false` when the track stopped waiting since: it was taken back, or
     /// its owner was removed or went home with it. The speaker still has it.
     pub stands: bool,
+}
+
+impl LinedUp {
+    /// The track's length, in microseconds.
+    pub(crate) fn length(&self) -> u64 {
+        u64::from(self.duration_ms) * 1_000
+    }
 }
 
 /// A track waiting to be played.
@@ -176,7 +207,8 @@ pub struct Queued {
     pub shielded_until: Option<u64>,
     /// A member bought a duel for this track and it has not happened yet.
     pub duel_called: bool,
-    /// The player lined it up: it plays next, whatever happens to its score.
+    /// The player lined it up: its place is fixed, whatever happens to its
+    /// score.
     pub lined_up: bool,
 }
 
@@ -200,9 +232,9 @@ pub struct Party {
     pub plays: Vec<Play>,
     /// What plays next, first to last.
     pub queue: Vec<Queued>,
-    /// The track the player's speaker moves on to by itself, if the player
-    /// lined one up after the last play.
-    pub lined_up: Option<LinedUp>,
+    /// The tracks the player's speaker still holds and moves on to by
+    /// itself, first to last.
+    pub lined_up: Vec<LinedUp>,
     /// Spends waiting for the player's answer, oldest first.
     pub unsettled: Vec<Unsettled>,
     /// The spends the players accepted, in the order they were accepted.
@@ -239,6 +271,50 @@ impl Party {
     #[must_use]
     pub fn now_playing(&self) -> Option<&Play> {
         self.plays.last()
+    }
+
+    /// What is heard now. A player whose phone sleeps writes nothing down
+    /// while its speaker goes on, so after the last play this looks at what
+    /// the speaker holds: those tracks follow each other by themselves.
+    /// `None` when nothing plays.
+    #[must_use]
+    pub fn on_air(&self, now: u64) -> Option<OnAir> {
+        let play = self.now_playing()?;
+        if now < play.ends_at() {
+            return (!play.skipped).then(|| OnAir {
+                track: play.track.clone(),
+                started_at: play.started_at,
+                duration_ms: play.duration_ms,
+                added_by: play.added_by,
+                begun: 0,
+            });
+        }
+        self.music_until(now)?;
+        let mut started_at = play.ends_at();
+        for (before, held) in self.lined_up.iter().enumerate() {
+            let ends_at = started_at.saturating_add(held.length());
+            if now < ends_at {
+                let queued = self.queue.iter().find(|queued| queued.track == held.track);
+                return Some(OnAir {
+                    track: held.track.clone(),
+                    started_at,
+                    duration_ms: held.duration_ms,
+                    added_by: queued.map(|queued| queued.added_by),
+                    begun: before + 1,
+                });
+            }
+            started_at = ends_at;
+        }
+        None
+    }
+
+    /// The queue without what the speaker has begun by itself.
+    pub fn still_waiting(&self, now: u64) -> impl Iterator<Item = &Queued> {
+        let begun = self.on_air(now).map_or(0, |on_air| on_air.begun);
+        let begun = &self.lined_up[..begun];
+        self.queue.iter().filter(move |queued| {
+            !queued.lined_up || begun.iter().all(|held| held.track != queued.track)
+        })
     }
 
     /// The round a track is in: how often it has played. A new add or vote
@@ -312,6 +388,26 @@ impl Party {
         }
     }
 
+    /// The next moment after `now` at which [`Self::spots`] gives another
+    /// answer by the clock alone: a track or a bought spot of theirs becomes
+    /// an hour old. `None` when only something they do can change it.
+    #[must_use]
+    pub fn spots_change_at(&self, member: &VerifyingKey, now: u64) -> Option<u64> {
+        // With no limit a bought spot raises nothing.
+        let bought = self
+            .extra_spots
+            .get(member)
+            .filter(|_| self.rules.spots_per_hour > 0);
+        let added = self.added.get(member);
+        added
+            .into_iter()
+            .chain(bought)
+            .flatten()
+            .map(|at| at.saturating_add(HOUR))
+            .filter(|passes| *passes > now)
+            .min()
+    }
+
     /// Whether nothing is playing, by the player's clock.
     #[must_use]
     pub fn idle(&self, now: u64) -> bool {
@@ -348,10 +444,44 @@ impl Party {
                 how: Ending::Now, ..
             }) => true,
             // A track that was lined up starts by itself, whatever the
-            // ending says: the party is not over before it.
-            Some(_) if self.lined_up.as_ref().is_some_and(|next| next.stands) => false,
+            // ending says: the party is not over before it. A player that
+            // never comes back to write it down does not keep the party
+            // going for ever.
+            Some(_) if self.speaker_goes_on(now) => false,
             Some(_) => self.idle(now) && (self.queue.is_empty() || !self.may_start(now)),
         }
+    }
+
+    /// Whether a track of the party that was lined up is still to come, or
+    /// plays without anyone having written it down yet.
+    fn speaker_goes_on(&self, now: u64) -> bool {
+        self.lined_up.iter().any(|next| next.stands)
+            && self
+                .speaker_done_at()
+                .is_some_and(|done| now < done.saturating_add(TAKEOVER_AFTER))
+    }
+
+    /// When the speaker is through what plays and everything it holds, on
+    /// the player's clock, in microseconds. `None` before the first play.
+    pub(crate) fn speaker_done_at(&self) -> Option<u64> {
+        let ends = self.now_playing()?.ends_at();
+        let held = self.lined_up.iter().map(LinedUp::length);
+        Some(held.fold(ends, u64::saturating_add))
+    }
+
+    /// Until when there is music with no help of the player's device, in
+    /// microseconds on the player's clock: the end of what plays, plus
+    /// everything its speaker holds. `None` when nothing plays.
+    ///
+    /// A device that sleeps writes nothing down, so this looks past the end
+    /// of the last play. A skip does not shorten it while the speaker holds
+    /// a track: the player has to be awake to obey it.
+    #[must_use]
+    pub fn music_until(&self, now: u64) -> Option<u64> {
+        let stopped = matches!(self.ending, Some(closing) if closing.how == Ending::Now);
+        let cut_short = self.now_playing()?.skipped && self.lined_up.is_empty();
+        self.speaker_done_at()
+            .filter(|done| now < *done && !stopped && !cut_short)
     }
 
     /// A member's points.
@@ -393,7 +523,7 @@ impl Party {
             opened,
             closed,
             plays_since_duel,
-            lined,
+            held,
         } = played(&records(&ops, &holders), &adds, &votes, &skipped);
 
         // Votes received. A vote for a round the track has not reached earns
@@ -426,7 +556,7 @@ impl Party {
         let bought = Bought::of(&spent, &duels);
         let by_score = waiting(&adds, &votes, &rounds, playing, &bought.boosts);
         let mut queue = queue(by_score, &bought, &rounds, current);
-        let lined_up = lined_up(lined, &holders, &rounds, &mut queue);
+        let lined_up = lined_up(&held, &holders, &rounds, &mut queue);
         let calls = duel::calls(&spent, &opened, |track, round| {
             rounds.get(track).copied().unwrap_or_default() == round
                 && queue.iter().any(|queued| queued.track == *track)
@@ -534,50 +664,54 @@ struct Played<'a> {
     /// The first close of each duel.
     closed: BTreeMap<Hash, Closed<'a>>,
     plays_since_duel: u32,
-    /// The first line-up since the last play, and the round its track was
-    /// in then.
-    lined: Option<(&'a Op, u32)>,
+    /// What the speaker of the latest player to write holds, first to last.
+    held: Vec<Held<'a>>,
 }
 
-/// The line-up that counts, if there is one. Its track goes to the head of
-/// the queue.
+/// A line-up whose track has not had its turn.
+struct Held<'a> {
+    op: &'a Op,
+    track: &'a TrackId,
+    term: u64,
+    duration_ms: u32,
+    /// The round the track was in when it was lined up.
+    round: u32,
+}
+
+/// The line-ups that count, in order. Their tracks go to the head of the
+/// queue.
 fn lined_up(
-    lined: Option<(&Op, u32)>,
+    held: &[Held],
     holders: &BTreeMap<u64, VerifyingKey>,
     rounds: &BTreeMap<&TrackId, u32>,
     queue: &mut Vec<Queued>,
-) -> Option<LinedUp> {
-    let (op, round) = lined?;
-    let Action::TrackLinedUp {
-        track,
-        term,
-        duration_ms,
-    } = &op.action
-    else {
-        return None;
-    };
+) -> Vec<LinedUp> {
+    let term = holders.keys().next_back();
+    let mut place = 0;
+    let mut lined_up = Vec::new();
     // A new player has another speaker, with nothing in its queue.
-    if holders.keys().next_back() != Some(term) {
-        return None;
+    for held in held.iter().filter(|held| Some(&held.term) == term) {
+        let same_round = rounds.get(held.track).copied().unwrap_or_default() == held.round;
+        let waits = queue
+            .iter()
+            .position(|queued| queued.track == *held.track)
+            .filter(|_| same_round);
+        if let Some(at) = waits {
+            let mut next = queue.remove(at);
+            next.lined_up = true;
+            queue.insert(place, next);
+            place += 1;
+        }
+        lined_up.push(LinedUp {
+            id: held.op.id,
+            track: held.track.clone(),
+            term: held.term,
+            duration_ms: held.duration_ms,
+            at: held.op.timestamp,
+            stands: waits.is_some(),
+        });
     }
-    let same_round = rounds.get(track).copied().unwrap_or_default() == round;
-    let waits = queue
-        .iter()
-        .position(|queued| queued.track == *track)
-        .filter(|_| same_round);
-    if let Some(at) = waits {
-        let mut next = queue.remove(at);
-        next.lined_up = true;
-        queue.insert(0, next);
-    }
-    Some(LinedUp {
-        id: op.id,
-        track: track.clone(),
-        term: *term,
-        duration_ms: *duration_ms,
-        at: op.timestamp,
-        stands: waits.is_some(),
-    })
+    lined_up
 }
 
 /// When each member added the tracks that use a spot, oldest first.
@@ -708,7 +842,7 @@ fn played<'a>(
         opened: Vec::new(),
         closed: BTreeMap::new(),
         plays_since_duel: 0,
-        lined: None,
+        held: Vec::new(),
     };
     for op in records {
         match &op.action {
@@ -739,15 +873,25 @@ fn played<'a>(
                 });
                 *round += 1;
                 played.plays_since_duel = played.plays_since_duel.saturating_add(1);
-                played.lined = None;
+                take_off(&mut played.held, track, *term);
             }
-            // The first one after a play stands: a speaker cannot be told
-            // to forget what is in its queue.
-            Action::TrackLinedUp { track, .. }
-                if played.lined.is_none() && !played.plays.is_empty() =>
-            {
-                let round = played.rounds.get(track).copied().unwrap_or_default();
-                played.lined = Some((op, round));
+            // It goes behind what the speaker holds already: a speaker
+            // cannot be told to forget what is in its queue.
+            Action::TrackLinedUp {
+                track,
+                term,
+                duration_ms,
+            } if !played.plays.is_empty() => {
+                played.held.retain(|held| held.term == *term);
+                if played.held.iter().all(|held| held.track != track) {
+                    played.held.push(Held {
+                        op,
+                        track,
+                        term: *term,
+                        duration_ms: *duration_ms,
+                        round: played.rounds.get(track).copied().unwrap_or_default(),
+                    });
+                }
             }
             Action::DuelOpened { a, b, .. } if a != b => {
                 let round = |track| played.rounds.get(track).copied().unwrap_or_default();
@@ -792,6 +936,19 @@ fn played<'a>(
         }
     }
     played
+}
+
+/// What a play leaves in the speaker's queue.
+///
+/// A speaker goes through its queue in order, so everything up to the track
+/// that started has had its turn. The rest stays, also when the player
+/// started that track by hand: that does not empty the speaker's queue. A
+/// player starts a track it did not line up only when its speaker has come
+/// to the end of its queue or fell silent, so then nothing stays.
+fn take_off(held: &mut Vec<Held>, started: &TrackId, term: u64) {
+    held.retain(|held| held.term == term);
+    let through = held.iter().position(|held| held.track == started);
+    held.drain(..through.map_or(held.len(), |at| at + 1));
 }
 
 /// Everyone who said hello, first to arrive first. Also, for each member who

@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-# The app talks to the node in strings, and polls
+# The app talks to the node in strings
 
 The Expo app reaches the Rust node through `crates/fissa-mobile`. Its whole surface is
 one call: the name of an operation and a JSON request in, a JSON answer out
@@ -17,9 +17,8 @@ production.
   lifetime both sides agree on, and a callback arrives on a thread neither Expo nor
   React expects. A string has neither problem, and a party's whole view is a few
   kilobytes.
-- **The app polls.** There is no push from native to JavaScript. The app reads
-  `version`, a counter that only goes up, a few times a second and fetches `view` when
-  it has moved. `view` is everything a screen shows, so there is one read to keep right.
+- **There is one read.** `view` is everything a screen shows. How the app learns that it
+  changed was polling here, and is a push since [ADR-0013](0013-rust-pushes-what-changed.md).
 - **`fissa-node::app::App` holds the behaviour.** The bridge only turns JSON into a
   call and back, so everything the app can do is tested in Rust without a phone.
 - **An ABI version, checked once.** The app refuses a library with another
@@ -47,5 +46,5 @@ production.
   derives the service name from the network id, so `app.json` carries that name and
   a test in `fissa-mobile` fails when the two drift apart.
 - A change that is slow to compute blocks the caller: the bridge runs each call to
-  its end. Calls that touch the network go through the async `call`; only `version`
-  and `view` use the synchronous one.
+  its end. Calls that touch the network go through the async `call`; only
+  reads that answer from memory, like `view`, use the synchronous one.

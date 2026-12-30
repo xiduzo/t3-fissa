@@ -37,6 +37,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::link::{Arrived, Limits, Line, Link, Links, Side, Why};
+use crate::pulse::Pulse;
 
 mod left;
 
@@ -103,6 +104,7 @@ pub struct Node {
     _mdns: Option<MdnsDiscovery>,
     _discovery: Discovery,
     gossip: Gossip,
+    pulse: Pulse,
 }
 
 impl Node {
@@ -184,7 +186,14 @@ impl Node {
             _mdns: mdns,
             _discovery: discovery,
             gossip,
+            pulse: Pulse::default(),
         })
+    }
+
+    /// Beats whenever a party of this device may have changed. The app beats
+    /// it too, for what it shows besides.
+    pub(crate) fn pulse(&self) -> Pulse {
+        self.pulse.clone()
     }
 
     /// This device's identity: the member it is in every party.
@@ -492,6 +501,7 @@ impl Node {
             back,
             left: Arc::clone(&self.left),
             changed,
+            pulse: self.pulse.clone(),
             links: Links::new(self.links),
             arrived,
         });
@@ -516,7 +526,7 @@ impl Node {
                             // This subscriber fell behind and events were
                             // dropped. The next sync session brings the
                             // entries again.
-                            Some(Err(_)) => shared.links.lost_track_of_the_network(),
+                            Some(Err(_)) => {}
                             None => network = false,
                         },
                         Some(arrived) = from_links.recv() => match arrived {
@@ -596,6 +606,8 @@ pub(crate) struct Shared {
     back: watch::Sender<bool>,
     left: Arc<Left>,
     pub(crate) changed: watch::Sender<u64>,
+    /// The device's own, which counts more than this party.
+    pulse: Pulse,
     pub(crate) links: Links,
     /// Where a link hands over the entries it received.
     pub(crate) arrived: mpsc::Sender<Arrived>,
@@ -610,7 +622,7 @@ impl Shared {
 
     /// Says that a member's device has this party, if the network knows
     /// where that device is. Sync with it then starts on the network too,
-    /// and the link can go. A device the network does not know is left
+    /// where it is faster. A device the network does not know is left
     /// alone: the address book takes no word about a stranger.
     pub(crate) async fn expect(&self, member: VerifyingKey) {
         if let Ok(Some(_)) = self.address_book.node_info(member).await {
@@ -621,8 +633,7 @@ impl Shared {
         }
     }
 
-    /// What the network says about one sync session: an entry, or that the
-    /// session with a member runs or is over. Returns `true` when the other
+    /// What the network says about one sync session. Returns `true` when the other
     /// device has sent all it had of the party.
     async fn network_said(
         &self,
@@ -631,23 +642,12 @@ impl Shared {
     ) -> bool {
         match event.event {
             TopicLogSyncEvent::OperationReceived { operation, .. } => {
-                self.links.on_network(event.session_id, event.remote);
                 self.take_in(early, operation, None).await;
+                false
             }
-            TopicLogSyncEvent::SessionFinished { .. } | TopicLogSyncEvent::Failed { .. } => {
-                self.links.off_network(event.session_id);
-            }
-            TopicLogSyncEvent::SyncFinished { .. } => {
-                self.links.on_network(event.session_id, event.remote);
-                return true;
-            }
-            TopicLogSyncEvent::SessionStarted
-            | TopicLogSyncEvent::SyncStarted { .. }
-            | TopicLogSyncEvent::LiveModeStarted => {
-                self.links.on_network(event.session_id, event.remote);
-            }
+            TopicLogSyncEvent::SyncFinished { .. } => true,
+            _ => false,
         }
-        false
     }
 
     /// Takes note of an entry of this device's own log that another device
@@ -755,6 +755,7 @@ impl Shared {
             self.came_back(mine).await;
         }
         self.changed.send_modify(|version| *version += 1);
+        self.pulse.beat();
 
         self.links.push(&entries, link);
         if link.is_some() {
@@ -862,6 +863,7 @@ impl Fissa {
             .ops
             .insert(op.id, op.clone());
         shared.changed.send_modify(|version| *version += 1);
+        shared.pulse.beat();
 
         // Reaches the devices connected right now, on the network and over
         // links. It is already stored, so a failure here costs nothing:
@@ -941,13 +943,6 @@ impl Fissa {
     #[must_use]
     pub fn linked(&self) -> Vec<VerifyingKey> {
         self.shared.links.members()
-    }
-
-    /// Whether the network reaches a member now: a link to them is not
-    /// needed.
-    #[must_use]
-    pub fn on_network(&self, member: &VerifyingKey) -> bool {
-        self.shared.links.reached_for(member).is_some()
     }
 
     /// Says a small message to the devices at the other end of a link, who

@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fissa_core::{Ending, TrackId, Vote};
-use fissa_node::app::{App, AppError, Buy, DuelView, Settings};
+use fissa_node::app::{App, AppError, Buy, DuelView, Seen, Settings};
 use fissa_node::spotify::Track;
 
 fn main() -> Result<(), AppError> {
@@ -58,14 +58,14 @@ fn main() -> Result<(), AppError> {
 
     let watching = Arc::clone(&app);
     std::thread::spawn(move || {
-        let mut seen = None;
+        let mut seen = Seen::default();
         loop {
-            let version = watching.version();
-            if seen != Some(version) {
-                seen = Some(version);
+            if watching
+                .next_view(&mut seen, Duration::from_secs(60))
+                .is_some()
+            {
                 show(&watching);
             }
-            std::thread::sleep(Duration::from_millis(200));
         }
     });
 

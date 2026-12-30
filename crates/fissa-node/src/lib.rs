@@ -4,4 +4,5 @@ pub mod app;
 pub mod link;
 pub mod node;
 pub mod player;
+mod pulse;
 pub mod spotify;

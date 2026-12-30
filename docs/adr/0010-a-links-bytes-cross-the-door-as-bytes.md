@@ -6,8 +6,8 @@ status: accepted
 
 ADR-0003 lets only strings cross between the app and the node. A link breaks that
 rule in one place. A link is two phones of one party joined by a stream of bytes that
-something other than the network carries: Bluetooth, when they are in one room and
-not on one Wi-Fi (`crates/fissa-node/src/link.rs`). The phone's native code holds the
+something other than the network carries: Bluetooth, when they are in one room
+(`crates/fissa-node/src/link.rs`). The phone's native code holds the
 connection. The node reads and writes what goes over it. So those bytes have to cross
 the door, many times a second, in both directions.
 
@@ -69,10 +69,8 @@ change. What it settled:
 - **`closed` comes for every `opened`.** Also when the node ended the link and the
   native side only found out by the -1. The node forgets a connection when it hears
   `closed`, and until then it does not ask for that phone again.
-- **The radio stops when the app leaves the screen.** The native side says
-  `on: false`, and `on: true` when the app is back. iOS stops an app in the
-  background, and a connection that nobody reads holds the other phone up. No
-  background mode for Bluetooth is declared.
+- **The radio stopped when the app left the screen.** It goes on since
+  [ADR-0015](0015-the-party-goes-on-in-the-background.md).
 - **A tag is a service UUID.** An iPhone can announce a name and service UUIDs,
   nothing else, and the name has room for 8 bytes. A tag is 12. So a phone announces
   one 128-bit UUID: `f155a001`, then the tag. Android filters on its first 96 bits.

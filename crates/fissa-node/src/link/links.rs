@@ -1,10 +1,9 @@
-//! The links of one party on this device: which are kept, what is passed
-//! on to them, and which members the network reaches without one.
+//! The links of one party on this device: which are kept, and what is
+//! passed on to them.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use p2panda_core::{Hash, Operation, VerifyingKey};
 use p2panda_net::gossip::DEFAULT_MAX_MESSAGE_SIZE;
@@ -73,20 +72,10 @@ struct Open {
     task: AbortHandle,
 }
 
-/// The members this device syncs with over the network now.
-#[derive(Default)]
-struct Network {
-    /// Who each running sync session is with.
-    sessions: BTreeMap<u64, VerifyingKey>,
-    /// Since when each of them has had a session.
-    since: BTreeMap<VerifyingKey, Instant>,
-}
-
 pub(crate) struct Links {
     pub(crate) limits: Limits,
     next: AtomicU64,
     open: Mutex<BTreeMap<u64, Open>>,
-    network: Mutex<Network>,
     /// The small messages this device said or passed on lately. None is
     /// passed on twice.
     passed: Mutex<DeduplicationBuffer<Hash>>,
@@ -104,7 +93,6 @@ impl Links {
             limits,
             next: AtomicU64::new(1),
             open: Mutex::default(),
-            network: Mutex::default(),
             passed: Mutex::default(),
             heard: broadcast::channel(HEARD).0,
         }
@@ -249,39 +237,6 @@ impl Links {
                 }
             }
         }
-    }
-
-    /// A sync session with a member runs on the network.
-    pub(crate) fn on_network(&self, session: u64, member: VerifyingKey) {
-        let mut network = locked(&self.network);
-        network.sessions.insert(session, member);
-        network.since.entry(member).or_insert_with(Instant::now);
-    }
-
-    /// A sync session on the network ended.
-    pub(crate) fn off_network(&self, session: u64) {
-        let mut network = locked(&self.network);
-        let Some(member) = network.sessions.remove(&session) else {
-            return;
-        };
-        if !network.sessions.values().any(|other| *other == member) {
-            network.since.remove(&member);
-        }
-    }
-
-    /// The device missed what the network said about its sessions. It
-    /// starts again from knowing nobody, which keeps links rather than ends
-    /// them.
-    pub(crate) fn lost_track_of_the_network(&self) {
-        *locked(&self.network) = Network::default();
-    }
-
-    /// For how long the network has reached a member, if it does.
-    pub(crate) fn reached_for(&self, member: &VerifyingKey) -> Option<Duration> {
-        locked(&self.network)
-            .since
-            .get(member)
-            .map(Instant::elapsed)
     }
 
     /// Says a small message to every link: one of this device, or one it
